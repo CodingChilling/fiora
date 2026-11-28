@@ -11,12 +11,17 @@
 // lectura (por ejemplo, el bucket que otra persona comparte contigo con un enlace de lectura).
 // En el bucket solo hay música y portadas de canciones: playlists, favoritos, escuchas y ediciones
 // viven en el dispositivo y en la cuenta de cada persona (Supabase), nunca en el bucket.
+//
+// Segunda opción: buckets compatibles con S3 (Backblaze B2, Cloudflare R2…), en s3.js. Se guardan
+// como {kind: 's3', endpoint, bucket, region, keyId, secret, rw} y cada petición va prefirmada; son
+// «tuyos» si su clave puede escribir (rw).
 import * as db from './db.js';
 import { S, saveTrack, saveKV, emit, albumArtistOf, fileSig, tagFields, fileOutdated } from './store.js';
 import { buildTrack, trackId, rekey, setRemoteCover, moodsFrom } from './library.js';
 import { isAudioName, splitArtistTag, splitGenres, splitMoods } from './tags.js';
 import { wavToFlac } from './flac.js';
 import * as oci from './oci.js';
+import * as s3 from './s3.js';
 import { writeTags, canWrite, readFileTags, blobReader, writableKind } from './tagwrite.js';
 
 // Copia de playlists, favoritos, escuchas y ediciones que guardaban versiones anteriores en el
@@ -33,13 +38,14 @@ export const trackBucket = t => (t.bucketId ? buckets().find(b => b.id === t.buc
 
 // --- Buckets propios (con la clave de API de Oracle de este dispositivo) -----
 const keyOf = url => { try { const t = oci.target(url); return `${t.ns}/${t.bucket}`; } catch { return ''; } };
-/** ¿La clave de API de este dispositivo tiene permiso sobre este bucket? */
-export const owns = b => !!b && oci.configured() && (S.settings.oci.own || []).includes(keyOf(b.url));
+export const isS3 = b => b?.kind === 's3';
+/** ¿Se puede escribir en este bucket desde este dispositivo? (Oracle: con la clave de API; S3: si su clave escribe) */
+export const owns = b => !!b && (isS3(b) ? !!b.rw : oci.configured() && (S.settings.oci.own || []).includes(keyOf(b.url)));
 export const ownedBuckets = () => buckets().filter(owns);
 export const ownsTrack = t => !!t.cloudName && owns(trackBucket(t));
 /** Bucket al que se sube por defecto (solo uno propio), o null. */
 export const uploadTarget = () => { const own = ownedBuckets(); return own.find(b => b.id === S.settings.uploadBucket) || own[0] || null; };
-const readOnly = b => new Error(`${b ? `«${b.name}»` : 'Ese bucket'} es de solo lectura en este dispositivo: para cambiar sus archivos hace falta la clave de API de Oracle de quien lo creó`);
+const readOnly = b => new Error(`${b ? `«${b.name}»` : 'Ese bucket'} es de solo lectura en este dispositivo: para cambiar sus archivos hace falta ${isS3(b) ? 'una clave del bucket con permiso de escritura' : 'la clave de API de Oracle de quien lo creó'}`);
 
 /**
  * Comprueba con la clave de API sobre qué buckets conectados tiene permiso. Si no puede contactar
@@ -49,15 +55,16 @@ export async function verifyKey(only = null) {
   if (!oci.configured()) return [];
   const own = new Set(S.settings.oci.own || []);
   let firstError = null;
-  for (const b of only ? [only] : buckets()) {
+  for (const b of (only ? [only] : buckets()).filter(x => !isS3(x))) {
     const k = keyOf(b.url);
     try { await oci.check(b.url); own.add(k); }
     catch (e) { if (e instanceof TypeError) continue; own.delete(k); firstError ||= e; }   // TypeError: sin red
   }
   S.settings.oci.own = [...own].filter(k => buckets().some(b => keyOf(b.url) === k));
   await saveKV('settings', false);
-  if (!only && !ownedBuckets().length && firstError) throw firstError;
-  return ownedBuckets();
+  const oracle = ownedBuckets().filter(b => !isS3(b));
+  if (!only && !oracle.length && firstError) throw firstError;
+  return oracle;
 }
 
 /** Convierte la configuración antigua (un solo bucket) a la lista de buckets. */
@@ -79,9 +86,13 @@ export function normalizePar(url) {
 }
 
 const encodeName = name => name.split('/').map(encodeURIComponent).join('/');
-export const objectUrl = (name, bucketId) => bucket(bucketId).url + encodeName(name);
+/** Dirección de un archivo del bucket para `method` (en S3, prefirmada; en Oracle, la de la PAR). */
+export const objectUrl = (name, bucketId, method = 'GET') => { const b = bucket(bucketId); return isS3(b) ? s3.objectUrl(b, name, method) : b.url + encodeName(name); };
+/** Borra un archivo: en S3 con su clave; en Oracle con la API (las PAR no permiten borrar). */
+const removeObject = (b, name) => (isS3(b) ? s3.del(b, name) : oci.deleteObject(b.url, name));
 
 async function listObjects(b) {
+  if (isS3(b)) return s3.list(b);
   const out = [];
   let start = '';
   do {
@@ -101,8 +112,9 @@ export async function test(url) {
   await r.json();
 }
 
-/** Conecta un bucket nuevo (tras comprobarlo). */
+/** Conecta un bucket nuevo (tras comprobarlo). También acepta un enlace de un bucket S3 (s3+https://…). */
 export async function addBucket(name, rawUrl) {
+  if (s3.isLink(rawUrl)) return addS3Bucket(name, s3.parse({ link: rawUrl }));
   const url = normalizePar(rawUrl);
   if (buckets().some(b => b.url === url)) throw new Error('Ese bucket ya está conectado');
   await test(url);
@@ -113,7 +125,23 @@ export async function addBucket(name, rawUrl) {
   return b;
 }
 
-/** Desconecta un bucket. No borra nada en Oracle. */
+/**
+ * Conecta un bucket S3 ({endpoint, bucket, region, keyId, secret}): comprueba que se puede listar y si
+ * la clave puede escribir (entonces es «tuyo»; si no, de solo lectura).
+ */
+export async function addS3Bucket(name, f) {
+  f = s3.parse(f);
+  if (buckets().some(b => isS3(b) && b.endpoint === f.endpoint && b.bucket === f.bucket)) throw new Error('Ese bucket ya está conectado');
+  const probe = { ...f, name: name || f.bucket };
+  await s3.list(probe);
+  const rw = await s3.canWrite(probe);
+  const b = { id: 'b' + Date.now().toString(36), kind: 's3', name: String(name || '').trim() || f.bucket, ...f, rw };
+  S.settings.buckets = [...buckets(), b];
+  await touchBuckets();
+  return b;
+}
+
+/** Desconecta un bucket. No borra nada en la nube. */
 export async function removeBucket(id) {
   const wasFirst = buckets()[0]?.id === id;
   S.settings.buckets = buckets().filter(b => b.id !== id);
@@ -236,8 +264,8 @@ export const syncAll = syncLibrary;
  */
 async function dropLegacyData(b) {
   try {
-    if (owns(b)) await oci.deleteObject(b.url, LEGACY_DATA);
-    else await fetch(objectUrl(LEGACY_DATA, b.id), { method: 'PUT', body: new Blob([]), headers: { 'Content-Type': 'application/octet-stream' } });
+    if (owns(b)) await removeObject(b, LEGACY_DATA);
+    else if (!isS3(b)) await fetch(objectUrl(LEGACY_DATA, b.id, 'PUT'), { method: 'PUT', body: new Blob([]), headers: { 'Content-Type': 'application/octet-stream' } });
   } catch (e) { console.warn('No se pudo quitar la copia antigua de datos del bucket', e); }
 }
 
@@ -289,7 +317,7 @@ async function takeFromFile(t, fresh, o) {
  */
 export async function upload(t, bucketId, onStage = () => {}) {
   const b = bucketId ? buckets().find(x => x.id === bucketId) : uploadTarget();
-  if (!b) throw new Error('No hay ningún bucket tuyo conectado: hace falta la clave de API de Oracle (Ajustes → Modo desarrollador)');
+  if (!b) throw new Error('No hay ningún bucket tuyo conectado: hace falta un bucket S3 con clave de escritura o la clave de API de Oracle (Ajustes → Modo desarrollador)');
   if (!owns(b)) throw readOnly(b);
   let blob = await db.get('blobs', t.id);
   if (!blob) throw new Error('No hay copia local que subir');
@@ -317,8 +345,8 @@ export async function upload(t, bucketId, onStage = () => {}) {
   onStage('Subiendo');
   const safe = s => (s || '').replace(/[\\/:*?"<>|]/g, '_').trim();
   const name = [safe(albumArtistOf(t)) || 'Varios', safe(t.album) || 'Sueltas', t.fileName].join('/');
-  const r = await fetch(objectUrl(name, b.id), { method: 'PUT', body: blob, headers: { 'Content-Type': blob.type || 'application/octet-stream' } });
-  if (!r.ok) throw new Error(`«${b.name}» respondió ${r.status} al subir. ¿La PAR permite escritura?`);
+  const r = await fetch(objectUrl(name, b.id, 'PUT'), { method: 'PUT', body: blob, headers: { 'Content-Type': blob.type || 'application/octet-stream' } });
+  if (!r.ok) throw new Error(`«${b.name}» respondió ${r.status} al subir. ¿${isS3(b) ? 'La clave' : 'La PAR'} permite escritura?`);
   t.cloudName = name; t.bucketId = b.id;
   await saveTrack(t);
   emit('library');
@@ -326,15 +354,15 @@ export async function upload(t, bucketId, onStage = () => {}) {
 }
 
 /**
- * Borra de su bucket el archivo de una pista, con la API de Oracle (las PAR no permiten borrar).
- * Solo en buckets propios: sin la clave de API de su propietario no se toca nada.
+ * Borra de su bucket el archivo de una pista (Oracle: con su API, porque las PAR no permiten borrar).
+ * Solo en buckets propios: sin permiso de escritura no se toca nada.
  */
 export async function deleteRemote(t) {
   if (!t.cloudName) return null;
   const b = trackBucket(t);
   if (!b) throw new Error('El bucket de esta canción no está conectado');
   if (!owns(b)) throw readOnly(b);
-  await oci.deleteObject(b.url, t.cloudName);
+  await removeObject(b, t.cloudName);
   return 'deleted';
 }
 
@@ -343,7 +371,7 @@ export async function purgeEmpty(onProgress = () => {}) {
   let deleted = 0;
   for (const b of ownedBuckets()) {
     const empty = (await listObjects(b)).filter(o => !o.size && isAudioName(o.name));
-    for (const o of empty) { onProgress(deleted + 1, o.name); await oci.deleteObject(b.url, o.name); deleted++; }
+    for (const o of empty) { onProgress(deleted + 1, o.name); await removeObject(b, o.name); deleted++; }
   }
   return deleted;
 }
@@ -380,7 +408,7 @@ export async function writeFile(t, onStage = () => {}, fields = null) {
   if (t.cloudName) {
     onStage('Subiendo');
     const b = t.bucketId ? buckets().find(x => x.id === t.bucketId) : buckets()[0];
-    const r = await fetch(objectUrl(t.cloudName, b.id), { method: 'PUT', body: out, headers: { 'Content-Type': out.type || 'application/octet-stream' } });
+    const r = await fetch(objectUrl(t.cloudName, b.id, 'PUT'), { method: 'PUT', body: out, headers: { 'Content-Type': out.type || 'application/octet-stream' } });
     if (!r.ok) throw new Error(`«${b.name}» respondió ${r.status} al subir`);
   }
   // Comprobación: se vuelve a leer el archivo (de la nube si se subió) y deben estar los cambios.
@@ -484,7 +512,7 @@ const coverName = cid => `_fiora/portadas/${cid}.jpg`;
 setRemoteCover(cid => (configured() ? objectUrl(coverName(cid), buckets()[0].id) : null));
 export async function uploadCover(cid, blob) {
   if (!owns(buckets()[0])) return false;
-  const r = await fetch(objectUrl(coverName(cid), buckets()[0].id), { method: 'PUT', body: blob, headers: { 'Content-Type': 'image/jpeg' } });
+  const r = await fetch(objectUrl(coverName(cid), buckets()[0].id, 'PUT'), { method: 'PUT', body: blob, headers: { 'Content-Type': 'image/jpeg' } });
   return r.ok;
 }
 

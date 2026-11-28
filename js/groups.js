@@ -40,8 +40,8 @@ async function readFile(b) {
   return f && UUID.test(f.group) && typeof f.key === 'string' && f.key.length >= 32 ? f : null;
 }
 async function writeFile(b, f) {
-  if (!cloud.owns(b)) throw new Error('Solo quien tiene la clave de API de Oracle del bucket puede cambiar su grupo');
-  const r = await fetch(cloud.objectUrl(FILE, b.id), { method: 'PUT', body: JSON.stringify(f), headers: { 'Content-Type': 'application/json' } });
+  if (!cloud.owns(b)) throw new Error('Solo quien puede escribir en el bucket (su dueño) puede cambiar su grupo');
+  const r = await fetch(cloud.objectUrl(FILE, b.id, 'PUT'), { method: 'PUT', body: JSON.stringify(f), headers: { 'Content-Type': 'application/json' } });
   if (!r.ok) throw new Error(`«${b.name}» respondió ${r.status} al guardar el grupo`);
 }
 

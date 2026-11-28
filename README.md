@@ -8,7 +8,7 @@ Tu música, sin suscripciones. Una app web instalable (PWA) para escuchar tu pro
 - **Sin conexión**: la música importada o descargada se guarda en el dispositivo y la app se abre sin internet (ver [Reproducción](#reproducción-sin-conexión-gestos-cola-y-transiciones)).
 - **Descargas**: baja una canción, un álbum o una playlist entera dentro de la app, o guarda el archivo en la carpeta de descargas del móvil u ordenador.
 - **Nube personal**: conecta uno o varios buckets de Oracle Cloud Object Storage y escucha tu música desde cualquier dispositivo. En el bucket solo hay música: playlists, favoritos y estadísticas van a tu cuenta.
-- **Compartir tu música con pocas personas**: un enlace de solo lectura para cada una (como mucho 5 a la vez), con caducidad y revocable. Escuchan tus canciones; sus playlists son suyas y nadie ve las de nadie, salvo las que cada uno decida compartir. Más abajo, [Compartir tu música](#compartir-tu-música).
+- **Compartir tu música con pocas personas**: un enlace de solo lectura para cada una (como mucho 10 a la vez), con caducidad y revocable. Escuchan tus canciones; sus playlists son suyas y nadie ve las de nadie, salvo las que cada uno decida compartir. Más abajo, [Compartir tu música](#compartir-tu-música).
 - **Playlists compartidas**: comparte una playlist con quien elijas entre las personas que conectan el mismo bucket; cada una puede editarla (canciones y capítulos) o solo verla, y los cambios hechos a la vez se fusionan sin perder ninguno. Más abajo, [Compartir playlists](#compartir-playlists).
 - **Cuenta**: inicia sesión con correo y contraseña y recupera tus datos en cualquier dispositivo.
 - **Playlists personalizables**: portada propia (recortable) o collage de carátulas, colores automáticos o elegidos, emoji, descripción, frase, etiquetas y estado de ánimo; carrusel de hasta 15 fotos con visor a pantalla completa; orden manual arrastrando, filtros, buscador y ordenaciones que no tocan tu orden; capítulos que se pliegan y se reproducen por separado; hasta 3 canciones destacadas; notas personales en cada canción; «Descubre más» con canciones de tu biblioteca; estadísticas con gráficos; modos sorpresa y ambiente; y módulos que se activan y reordenan por playlist. Todo se sincroniza con tu cuenta (Supabase). **«Canciones que te gustan»** tiene el mismo diseño y se personaliza igual; sus canciones las decide el corazón, por defecto de la más reciente a la más antigua, y se puede reordenar a mano (las nuevas favoritas entran arriba) o volver al orden por fecha. No se puede eliminar.
@@ -57,6 +57,19 @@ En cada dispositivo tuyo, pega la misma URL para ver la misma biblioteca. Para *
 
 **Qué hay en el bucket.** Solo música y las portadas de canciones que elijas en el editor (`_fiora/portadas/`). Playlists, favoritos, escuchas, emisoras y ediciones viven en tu dispositivo y en tu cuenta de Supabase. Las versiones anteriores guardaban una copia de todo eso en `_fiora/datos.json`, dentro del primer bucket; la app la elimina al sincronizar (con la clave de API la borra; sin ella la deja vacía).
 
+## Segunda opción: nubes compatibles con S3 (Backblaze B2, Cloudflare R2…)
+
+Además de Oracle (que sigue igual), se puede conectar un bucket de cualquier nube compatible con S3: Backblaze B2, Cloudflare R2, Wasabi, MinIO… En **Ajustes → Nube → «Otra nube compatible con S3»**: endpoint (p. ej. `https://s3.eu-central-003.backblazeb2.com`), nombre del bucket, id de la clave y clave. **Ajustes → Ayuda → Backblaze B2** lo explica paso a paso.
+
+- **Cómo funciona**: cada petición se firma en el navegador (AWS Signature V4) como URL prefirmada, sin servidor intermedio. La firma se ha comparado con el SDK oficial de AWS.
+- **Tuyo o de solo lectura**: si la clave puede escribir (Fiora lo comprueba al conectar), el bucket es tuyo: subir, editar los archivos, borrar, modo desarrollador y compartir, sin clave de Oracle. Con una clave de solo lectura, se escucha y descarga.
+- **CORS (una vez)**: el bucket necesita una regla que deje a la app leer, subir y borrar desde el navegador. En Backblaze B2 se pone con su herramienta de línea de comandos (la guía trae el comando con la dirección de la app ya puesta): operaciones `s3_get`, `s3_head`, `s3_put` y `s3_delete`, cabeceras `*` y exponer `ETag`, `Content-Length` y `Content-Range`. Si falta, el error lo dice.
+- **Compartir (Backblaze B2)**: con la **clave maestra** de la cuenta de Backblaze (se guarda cifrada y solo en el dispositivo, nunca en la cuenta ni en el bucket), Fiora crea para cada persona una clave de **solo lectura** limitada a ese bucket y con caducidad (1 mes a 1 año), la lista y la revoca. Como mucho 10 vigentes. La persona recibe un enlace `s3+https://…` que pega en el mismo campo que una URL de Oracle. En otras nubes S3, la clave de solo lectura se crea en el proveedor y Fiora prepara el enlace (y rechaza una clave que pueda escribir).
+- **Seguridad**: la clave del bucket funciona como la URL de Oracle (se guarda en el dispositivo y, con sesión, en tu cuenta, para tus otros dispositivos). Las URL firmadas que usa el reproductor caducan en 24 horas y no llevan la clave dentro.
+- **Coste**: Oracle Always Free incluye unos 20 GB; Backblaze B2 y Cloudflare R2, unos 10 GB gratis y después cobran por uso. Consulta sus precios actuales.
+
+Pruebas en [`tests/s3`](tests/s3/README.md).
+
 ## Compartir tu música
 
 Pensado para un número muy pequeño de personas. Necesitas la clave de API de Oracle en tu dispositivo (ver [Modo desarrollador](#modo-desarrollador-y-etiquetado-con-ia)).
@@ -67,7 +80,7 @@ Pensado para un número muy pequeño de personas. Necesitas la clave de API de O
 
 Qué puede hacer: escuchar y descargar tus canciones. Qué no: subir, cambiar ni borrar nada. Oracle rechaza cualquier escritura con ese enlace, también fuera de la app, y la app tampoco lo ofrece. Sus playlists, favoritos y escuchas se guardan en su cuenta de Supabase, nunca en el bucket. No ve los tuyos ni tú los suyos, porque cada fila está protegida con RLS, salvo las playlists que cada uno comparta a propósito (ver abajo).
 
-En la misma pantalla ves los enlaces vigentes y caducados, y puedes **revocar** cualquiera: deja de funcionar al momento. Como mucho hay 5 enlaces vigentes a la vez. Lo que alguien ya haya descargado en su dispositivo no se puede borrar a distancia. Solo se listan los enlaces creados por Fiora; los demás (por ejemplo, la URL de tus dispositivos) se gestionan en la consola de Oracle, en **Bucket → Pre-Authenticated Requests**.
+En la misma pantalla ves los enlaces vigentes y caducados, y puedes **revocar** cualquiera: deja de funcionar al momento. Como mucho hay 10 enlaces vigentes a la vez. Lo que alguien ya haya descargado en su dispositivo no se puede borrar a distancia. Solo se listan los enlaces creados por Fiora; los demás (por ejemplo, la URL de tus dispositivos) se gestionan en la consola de Oracle, en **Bucket → Pre-Authenticated Requests**.
 
 > **Si antes compartiste la URL de lectura y escritura de tu bucket**, quien la tenga puede seguir escribiendo en él y pudo leer la copia de tus datos (`_fiora/datos.json`). Revócala en la consola de Oracle (**Bucket → Pre-Authenticated Requests → Delete**), crea otra para tus dispositivos, pégala en **Ajustes → Nube** y da a cada persona un enlace de solo lectura.
 
@@ -380,6 +393,7 @@ Y abre `http://localhost:8000`.
 | `js/spatial.js` | Audio espacial (8D): grafo de Web Audio, modos, comprobación de compatibilidad |
 | `js/knowledge.js` | Información de artistas y canciones: Wikidata, Wikipedia (es/en), TheAudioDB y Discogs, con caché de 30 días |
 | `js/modes.js` | Modos Sorpresa y Ambiente (playlists y biblioteca) |
+| `js/s3.js` | Buckets compatibles con S3: firma SigV4 (URL prefirmadas), listar, subir, borrar y accesos de solo lectura en Backblaze B2 |
 | `js/covers.js` | Portadas que faltan: búsqueda en Apple (iTunes Search API), YouTube Music (Piped) y MusicBrainz / Cover Art Archive, y portadas generadas |
 | `js/fades.js` | Fundidos y mezcla cruzada: ajustes, curvas y volumen de cada momento |
 | `js/library.js`, `js/tags.js` | Importación y lectura de etiquetas |

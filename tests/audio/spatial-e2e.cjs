@@ -162,6 +162,9 @@ function wav(secs, freq = 440, sr = 22050) {
   check(!s.spatial && s.sounding === 1 && s.last.reason === 'explorar' && !s.spatialSrc, '7. Música libre reproducida desde Explorar: audio original');
   await A.evaluate(async t => { const st2 = await import('./js/store.js'); await st2.saveTrack({ ...t, addedAt: Date.now() }); st2.emit('library'); }, FREE);
   await play(A, 'Canción libre'); await sounding(A, 'Canción libre');
+  // (la misma canción ya sonaba desde Explorar: se espera a que cargue la nueva, la de la biblioteca)
+  await until(A, async () => (await import('./js/spatial.js')).status().last?.route === 'spatial', null, 8000);
+  await sounding(A, 'Canción libre');
   s = await st(A);
   if (!(s.spatial && s.sounding === 1)) console.log('LIBRE', JSON.stringify(s));
   check(s.spatial && s.sounding === 1 && s.cross === 'anonymous' && s.last.route === 'spatial', '   La misma canción, una vez guardada en la biblioteca, sí se procesa (su servidor permite CORS)');
@@ -185,7 +188,9 @@ function wav(secs, freq = 440, sr = 22050) {
   const flat = await balance(A, 2200);
   s = await st(A);
   check(s.playing && s.t > tOff && s.sounding === 1 && range(flat) < 0.03, `   Desactivarlo a mitad de canción: sigue sonando donde estaba y deja de moverse (${range(flat).toFixed(3)})`);
-  await play(A, 'Tono largo'); await sounding(A, 'Tono largo');
+  await play(A, 'Tono largo');
+  await until(A, async () => (await import('./js/spatial.js')).status().last?.title === 'Tono largo', null, 8000);   // (que la nueva haya elegido ruta)
+  await sounding(A, 'Tono largo');
   s = await st(A);
   check(!s.spatial && s.sounding === 1 && !s.spatialSrc && s.last.reason === 'apagado', '   y la siguiente canción suena por la ruta normal');
 

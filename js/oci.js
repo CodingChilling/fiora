@@ -134,7 +134,7 @@ export async function deleteObject(parUrl, name) {
 // y leer las canciones, pero Oracle le rechaza cualquier escritura o borrado. Se revoca borrándola.
 // Solo se gestionan las que creó Fiora (por el prefijo del nombre); las demás no se tocan.
 const SHARE = 'fiora-compartir:';
-export const MAX_SHARES = 5;
+export const MAX_SHARES = 10;
 const parBase = parUrl => { const { base, ns, bucket } = target(parUrl); return `${base}/n/${enc(ns)}/b/${enc(bucket)}/p`; };
 
 /** Enlaces creados por Fiora para este bucket: [{id, who, expires, created}], los vigentes primero. */

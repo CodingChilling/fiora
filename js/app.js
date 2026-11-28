@@ -11,6 +11,7 @@ import * as player from './player.js';
 import { P } from './player.js';
 import * as cloud from './cloud.js';
 import * as oci from './oci.js';
+import * as s3 from './s3.js';
 import * as vault from './vault.js';
 import * as pldata from './playlists-data.js';
 import { initPlaylists } from './playlist-ui.js';
@@ -911,8 +912,18 @@ async function viewSettings(sec) {
        <li>Copia la URL que aparece (solo se muestra una vez) y pégala aquí. Es solo para tus dispositivos: <b>no la compartas</b>.</li></ol>`;
   const bucketForm = `<form class="stack" data-form="par">
        <label class="field">${icon('edit')}<input name="name" placeholder="Nombre (p. ej. Rock, Clásica, Música de Ana)" autocomplete="off" maxlength="40"></label>
-       <label class="field">${icon('cloud')}<input name="url" type="url" placeholder="https://objectstorage.….oraclecloud.com/p/…/n/…/b/…/o/" autocomplete="off" required></label>
+       <label class="field">${icon('cloud')}<input name="url" type="url" placeholder="URL de Oracle (https://objectstorage…/o/) o enlace s3+https://…" aria-label="URL del bucket o enlace de solo lectura" autocomplete="off" required></label>
        <div class="actions"><button class="btn ${bks.length ? '' : 'primary'}">${icon('plus')}Conectar bucket</button></div></form>`;
+  // Segunda opción: un bucket compatible con S3 (Backblaze B2, Cloudflare R2…) con su clave.
+  const s3Form = `<form class="stack" data-form="s3">
+       <label class="field">${icon('edit')}<input name="name" placeholder="Nombre (p. ej. Rock, Música en B2)" autocomplete="off" maxlength="40"></label>
+       <label class="field">${icon('cloud')}<input name="endpoint" type="url" placeholder="Endpoint (p. ej. https://s3.eu-central-003.backblazeb2.com)" aria-label="Endpoint S3" autocomplete="off" required></label>
+       <label class="field">${icon('folder')}<input name="bucket" placeholder="Nombre del bucket" aria-label="Nombre del bucket" autocomplete="off" required></label>
+       <label class="field">${icon('user')}<input name="keyId" placeholder="Id de la clave (keyID / Access Key ID)" aria-label="Id de la clave" autocomplete="off" spellcheck="false" required></label>
+       <label class="field">${icon('lock')}<input name="secret" type="password" placeholder="Clave (applicationKey / Secret Access Key)" aria-label="Clave" autocomplete="new-password" required></label>
+       <div class="actions"><button class="btn">${icon('plus')}Conectar bucket S3</button></div>
+       <small class="muted">Si la clave puede escribir, el bucket será tuyo (subir, editar, compartir); si es de solo lectura, podrás escuchar y descargar. Antes hay que añadir al bucket la regla CORS que explica la <a class="link" href="#/ajustes/ayuda">Ayuda</a>.</small></form>`;
+  const s3Box = `<details class="more flat s3-box"><summary>Otra nube compatible con S3 (Backblaze B2, Cloudflare R2…)</summary>${s3Form}</details>`;
   const shareBox = b => `<section class="panel share-box"><h2>Compartir «${esc(b.name)}»</h2>
        <p>Un enlace de <b>solo lectura</b> para cada persona (como mucho ${oci.MAX_SHARES} a la vez): puede escuchar y descargar, pero no subir, cambiar ni borrar. Sus playlists y escuchas van a su cuenta, nunca al bucket. Puedes revocarlo cuando quieras.</p>
        <ul class="buckets shares" data-shares="${esc(b.id)}"><li class="muted">Cargando enlaces…</li></ul>
@@ -920,14 +931,32 @@ async function viewSettings(sec) {
          <label class="field">${icon('user')}<input name="who" placeholder="Para quién (p. ej. Ana)" autocomplete="off" maxlength="40" required></label>
          <label class="field">${icon('lock')}<select name="days" aria-label="Caducidad del enlace"><option value="30">Caduca en 1 mes</option><option value="90">Caduca en 3 meses</option><option value="180" selected>Caduca en 6 meses</option><option value="365">Caduca en 1 año</option></select></label>
          <div class="actions"><button class="btn">${icon('plus')}Crear enlace de solo lectura</button>${groups.of(b.id)?.owner ? `<button type="button" class="btn ghost" data-act="group-rotate" data-bid="${esc(b.id)}">${icon('sync')}Renovar el grupo</button>` : ''}</div></form></section>`;
-  const urlNote = `<p class="muted small">La URL de tu bucket funciona como una contraseña: quien la tenga puede leer y escribir en él. ${account.user() ? 'Se guarda en este dispositivo y en tu cuenta.' : 'Fiora la guarda solo en este dispositivo.'} Para compartir tu música no la des: crea enlaces de solo lectura.</p>`;
+  const days = `<label class="field">${icon('lock')}<select name="days" aria-label="Caducidad del acceso"><option value="30">Caduca en 1 mes</option><option value="90">Caduca en 3 meses</option><option value="180" selected>Caduca en 6 meses</option><option value="365">Caduca en 1 año</option></select></label>`;
+  const roLinkForm = b => `<form class="stack" data-form="s3-ro-link" data-bid="${esc(b.id)}">
+         <label class="field">${icon('user')}<input name="who" placeholder="Para quién (p. ej. Ana)" autocomplete="off" maxlength="40" required></label>
+         <label class="field">${icon('user')}<input name="keyId" placeholder="Id de la clave de solo lectura" autocomplete="off" spellcheck="false" required></label>
+         <label class="field">${icon('lock')}<input name="secret" type="password" placeholder="Clave de solo lectura" autocomplete="new-password" required></label>
+         <div class="actions"><button class="btn">${icon('plus')}Preparar el enlace</button></div></form>`;
+  const shareBoxS3 = b => (s3.isB2(b) ? `<section class="panel share-box" data-share-kind="b2"><h2>Compartir «${esc(b.name)}»</h2>
+       <p>Un acceso de <b>solo lectura</b> para cada persona (como mucho ${s3.MAX_SHARES} a la vez): puede escuchar y descargar, pero no subir, cambiar ni borrar. Fiora crea en Backblaze una clave de solo lectura para este bucket, con caducidad, y te da un enlace para esa persona. Puedes revocarla cuando quieras.</p>
+       <div data-b2-master="${esc(b.id)}"></div>
+       <ul class="buckets shares" data-shares="${esc(b.id)}"><li class="muted">Cargando accesos…</li></ul>
+       <form class="stack" data-form="share" data-bid="${esc(b.id)}">
+         <label class="field">${icon('user')}<input name="who" placeholder="Para quién (p. ej. Ana)" autocomplete="off" maxlength="40" required></label>${days}
+         <div class="actions"><button class="btn">${icon('plus')}Crear acceso de solo lectura</button>${groups.of(b.id)?.owner ? `<button type="button" class="btn ghost" data-act="group-rotate" data-bid="${esc(b.id)}">${icon('sync')}Renovar el grupo</button>` : ''}</div></form>
+       <details class="more flat"><summary>Cómo crearlo a mano</summary><ol class="steps"><li>En Backblaze: <b>Application Keys → Add a New Application Key</b>, con acceso solo a «${esc(b.bucket)}» y tipo <b>Read Only</b>.</li><li>Copia el keyID y la applicationKey (solo se muestra una vez) y pégalos aquí para preparar el enlace.</li></ol>${roLinkForm(b)}</details></section>`
+    : `<section class="panel share-box" data-share-kind="s3"><h2>Compartir «${esc(b.name)}»</h2>
+       <p>En esta nube Fiora no puede crear las claves por ti. Crea en tu proveedor una clave de <b>solo lectura</b> limitada a este bucket (una por persona, para poder revocarla) y pégala aquí: Fiora prepara el enlace que esa persona pega en Ajustes → Nube.</p>
+       ${roLinkForm(b)}${groups.of(b.id)?.owner ? `<div class="actions"><button type="button" class="btn ghost" data-act="group-rotate" data-bid="${esc(b.id)}">${icon('sync')}Renovar el grupo</button></div>` : ''}</section>`);
+  const urlNote = `<p class="muted small">La URL de tu bucket funciona como una contraseña: quien la tenga puede leer y escribir en él. ${account.user() ? 'Se guarda en este dispositivo y en tu cuenta.' : 'Fiora la guarda solo en este dispositivo.'} Para compartir tu música no la des: crea enlaces de solo lectura. Lo mismo vale para las claves de los buckets S3.</p>`;
   const cloudPanel = bks.length
     ? `<section class="panel"><h2>Tus buckets</h2><p>${plural(inCloud, 'canción', 'canciones')} en la nube${S.settings.lastSync ? ` · última sincronización: ${new Date(S.settings.lastSync).toLocaleString('es')}` : ''}.</p>
        <ul class="buckets">${bks.map(b => {
          const n = tracks.filter(t => t.cloudName && (t.bucketId || bks[0].id) === b.id).length;
          const mine = cloud.owns(b), isTarget = !!target && b.id === target.id;
          const g = groups.of(b.id), grp = g?.status === 'ok' ? ` · grupo de ${plural(g.members || 1, 'persona', 'personas')}` : '';
-         return `<li><span class="badge-ic">${icon(mine ? 'cloud' : 'lock')}</span><span class="row-text"><b>${esc(b.name)}</b><small>${plural(n, 'canción', 'canciones')} · ${mine ? 'tuyo' : 'solo lectura'}${grp}${isTarget && own.length > 1 ? ' · las subidas van aquí' : ''}</small></span>
+         const kind = cloud.isS3(b) ? (s3.isB2(b) ? 'Backblaze B2' : 'S3') : 'Oracle';
+         return `<li><span class="badge-ic">${icon(mine ? 'cloud' : 'lock')}</span><span class="row-text"><b>${esc(b.name)}</b><small>${plural(n, 'canción', 'canciones')} · ${kind} · ${mine ? 'tuyo' : 'solo lectura'}${grp}${isTarget && own.length > 1 ? ' · las subidas van aquí' : ''}</small></span>
            ${mine && !isTarget ? `<button class="chip" data-act="bucket-default" data-bid="${esc(b.id)}">Subir aquí</button>` : ''}
            <button class="icon-btn" data-act="bucket-remove" data-bid="${esc(b.id)}" aria-label="Desconectar ${esc(b.name)}">${icon('x')}</button></li>`;
        }).join('')}</ul>
@@ -941,12 +970,12 @@ async function viewSettings(sec) {
          ${dev ? `<div class="sub-panel"><b>Metadatos de los archivos</b>
            <small>Escribe dentro de cada archivo de tus buckets los géneros, lo que transmite y los cambios hechos en la app. Primero revisa qué archivos lo necesitan; el sonido no cambia.</small>
            <div class="actions">${bulk ? `<button class="btn danger" data-act="cloud-tags-stop">${icon('x')}Detener</button>` : `<button class="btn" data-act="cloud-tags">${icon('sync')}Actualizar archivos de la nube</button>`}${lastReport && !bulk ? '<button class="btn ghost" data-act="cloud-report">Ver el último informe</button>' : ''}</div></div>` : ''}</section>` : ''}
-       ${own.map(shareBox).join('')}
-       <section class="panel"><details class="more flat"><summary>Conectar otro bucket</summary><p>Puedes tener varios buckets conectados a la vez; su música aparece junta en tu biblioteca. Pega la URL de tu bucket o el enlace de solo lectura que te hayan dado.</p>${bucketForm}
+       ${own.map(b => (cloud.isS3(b) ? shareBoxS3(b) : shareBox(b))).join('')}
+       <section class="panel"><details class="more flat"><summary>Conectar otro bucket</summary><p>Puedes tener varios buckets conectados a la vez, de Oracle o de nubes compatibles con S3; su música aparece junta en tu biblioteca. Pega la URL de tu bucket o el enlace de solo lectura que te hayan dado.</p>${bucketForm}${s3Box}
          <p class="muted small">¿No sabes de dónde sale la URL? Mira la <a class="link" href="#/ajustes/ayuda">guía paso a paso</a>.</p></details></section>`
     : `<a class="set-hero" href="#/ajustes/ayuda"><span class="set-ic" style="--h:175">${icon('help')}</span><span class="row-text"><b>¿Primera vez? Sigue la guía</b><small>Guarda tu música en un bucket de Oracle Cloud y escúchala desde cualquier dispositivo. Te lo explicamos paso a paso.</small></span>${icon('chevR')}</a>
-       <section class="panel"><h2>Conectar un bucket</h2><p>Pega la URL de tu bucket o el enlace de solo lectura que alguien te haya dado.</p>${bucketForm}
-       <details class="more flat"><summary>¿Cómo consigo la URL?</summary>${steps}</details>${urlNote}</section>`;
+       <section class="panel"><h2>Conectar un bucket</h2><p>Pega la URL de tu bucket de Oracle o el enlace de solo lectura que alguien te haya dado.</p>${bucketForm}
+       <details class="more flat"><summary>¿Cómo consigo la URL?</summary>${steps}</details>${s3Box}${urlNote}</section>`;
   const u = account.user();
   const accountPanel = u
     ? `<p>Has iniciado sesión como <b>${esc(u.email)}</b>. Tus playlists, favoritos, estadísticas, emisoras, ajustes y la conexión a la nube se guardan en tu cuenta${S.settings.accountSync ? ` · último guardado: ${new Date(S.settings.accountSync).toLocaleString('es')}` : ''}.</p>
@@ -1050,7 +1079,7 @@ async function viewSettings(sec) {
       <div class="actions" style="margin-top:14px">${ADD_BTN}${installEvent ? `<button class="btn" data-act="install">${icon('download')}Instalar como app</button>` : ''}</div>`),
     criatura: () => PF.settingsPanel(),
     desarrollador: () => devSection,
-    ayuda: () => helpSection({ u, bks, own, O, inCloud, keySteps, bucketForm }),
+    ayuda: () => helpSection({ u, bks, own, O, inCloud, keySteps, bucketForm, s3Form }),
   }[sec]();
   // Si se vuelve a pintar la misma sección (p. ej. al terminar una sincronización) mientras escribes en
   // un formulario, no se pinta: se perdería lo escrito o el archivo elegido. Lo desplegado se conserva.
@@ -1132,14 +1161,39 @@ async function setSpatial(patch) {
 }
 on('spatial-changed', () => { spatial.apply(); if (location.hash.startsWith('#/ajustes')) refresh(); });
 // Ayuda: guía para crear y conectar un bucket. Cada paso se marca solo al detectar que ya está hecho.
-function helpSection({ u, bks, own, O, inCloud, keySteps, bucketForm }) {
+function helpSection({ u, bks, own, O, inCloud, keySteps, bucketForm, s3Form }) {
   const connected = bks.length > 0, keyOk = !!O && own.length > 0;
-  const path = helpPath || (connected && !own.length && !O ? 'guest' : 'own');
+  const path = helpPath || (connected && !own.length && !O ? 'guest' : bks.some(cloud.isS3) ? 'b2' : 'own');
   const ext = (href, text) => `<a class="link" href="${href}" target="_blank" rel="noopener">${text}</a>`;
   const go = (href, text, ic = 'chevR') => `<a class="btn sm" href="${href}">${text}${icon(ic)}</a>`;
   const loginStep = { title: 'Inicia sesión en Fiora', tag: 'Recomendado', done: !!u,
     body: `<p>Con tu cuenta, la conexión al bucket, tus playlists, favoritos y ajustes te siguen a cualquier dispositivo: solo tendrás que hacer esta guía una vez.</p><div class="actions">${go('#/ajustes/cuenta', u ? 'Ver mi cuenta' : 'Iniciar sesión o crear cuenta')}</div>` };
-  const steps = path === 'own' ? [
+  const s3b = bks.filter(cloud.isS3), s3ok = s3b.length > 0;
+  // Regla CORS de Backblaze con la dirección de esta app ya puesta.
+  const corsRule = JSON.stringify([{ corsRuleName: 'fiora', allowedOrigins: [location.origin], allowedOperations: ['s3_get', 's3_head', 's3_put', 's3_delete'], allowedHeaders: ['*'], exposeHeaders: ['ETag', 'Content-Length', 'Content-Range'], maxAgeSeconds: 3600 }]);
+  const b2Steps = [
+    loginStep,
+    { title: 'Crea tu cuenta de Backblaze B2', done: s3ok,
+      body: `<p>Regístrate en ${ext('https://www.backblaze.com/sign-up/cloud-storage', 'Backblaze B2 Cloud Storage')}. Incluye espacio gratuito (10 GB cuando se escribió esta guía) y después cobra por uso: revisa sus precios actuales antes de subir mucha música.</p>` },
+    { title: 'Crea el bucket', done: s3ok,
+      body: `<ol class="steps"><li>En Backblaze: <b>Buckets → Create a Bucket</b>.</li>
+        <li>Ponle un nombre único (por ejemplo, <code>musica-de-ana</code>) y deja <b>Files in Bucket: Private</b>.</li>
+        <li>Anota el <b>Endpoint</b> que aparece en el bucket (por ejemplo, <code>s3.eu-central-003.backblazeb2.com</code>).</li></ol>` },
+    { title: 'Deja que Fiora lo use desde el navegador', tag: 'Regla CORS', done: s3ok,
+      body: `<p>Sin esta regla el navegador no deja a Fiora leer ni subir nada. Se pone una vez con la ${ext('https://www.backblaze.com/docs/cloud-storage-command-line-tools', 'herramienta de línea de comandos de B2')} (la del panel web solo permite descargar):</p>
+        <pre class="code-box">b2 bucket update --cors-rules '${esc(corsRule)}' NOMBRE-DEL-BUCKET allPrivate</pre>
+        <p class="muted small">Cambia NOMBRE-DEL-BUCKET por el tuyo. La regla solo permite a esta app (${esc(location.origin)}).</p>` },
+    { title: 'Crea una clave para Fiora', done: s3ok,
+      body: `<ol class="steps"><li>En Backblaze: <b>Application Keys → Add a New Application Key</b>.</li>
+        <li>Acceso solo a tu bucket y tipo <b>Read and Write</b>.</li>
+        <li>Copia el <b>keyID</b> y la <b>applicationKey</b>: Backblaze solo la muestra una vez. Funciona como una contraseña.</li></ol>` },
+    { title: 'Conecta el bucket a Fiora', done: s3ok,
+      body: s3ok ? `<p>Conectado: ${s3b.map(b => `«${esc(b.name)}»${b.rw ? '' : ' (solo lectura)'}`).join(', ')}.</p><div class="actions">${go('#/ajustes/nube', 'Ver mis buckets')}</div>` : `<p>Endpoint con <code>https://</code> delante, nombre del bucket, keyID y applicationKey.</p>${s3Form}` },
+    { title: 'Sube tu música', done: s3ok && inCloud > 0,
+      body: `<p>Con una clave de escritura el bucket es tuyo: sube canciones desde <b>Nube</b>, edítalas y comparte el bucket creando accesos de solo lectura (con la clave maestra de Backblaze, que se guarda solo en el dispositivo).</p>
+        <div class="actions">${ADD_BTN}${s3ok ? go('#/ajustes/nube', 'Ir a Nube') : ''}</div>` },
+  ];
+  const steps = path === 'b2' ? b2Steps : path === 'own' ? [
     loginStep,
     { title: 'Crea tu cuenta de Oracle Cloud', done: connected,
       body: `<p>Regístrate en ${ext('https://www.oracle.com/cloud/free/', 'Oracle Cloud Free Tier')}. Oracle pide una tarjeta para verificar la cuenta; los recursos marcados como <i>Always Free</i> no se cobran. Revisa sus condiciones y límites al registrarte.</p>` },
@@ -1162,7 +1216,7 @@ function helpSection({ u, bks, own, O, inCloud, keySteps, bucketForm }) {
         <div class="actions">${ADD_BTN}${connected ? go('#/ajustes/nube', 'Ir a Nube') : ''}</div>` },
   ] : [
     { title: 'Pide un enlace de solo lectura', done: connected,
-      body: '<p>Quien creó el bucket lo genera en <b>Ajustes → Nube → Compartir</b>, uno para cada persona. Con él puedes escuchar y descargar, pero no subir, cambiar ni borrar nada.</p>' },
+      body: '<p>Quien creó el bucket lo genera en <b>Ajustes → Nube → Compartir</b>, uno para cada persona. Sirve igual si su bucket es de Oracle o de Backblaze B2 (empieza por <code>s3+https://</code>). Con él puedes escuchar y descargar, pero no subir, cambiar ni borrar nada.</p>' },
     loginStep,
     { title: 'Pega el enlace', done: connected,
       body: connected ? `<p>Conectado: ${bks.map(b => `«${esc(b.name)}»`).join(', ')}.</p>` : `<p>Ponle un nombre que te ayude a reconocerlo (por ejemplo, «Música de Ana») y pega el enlace.</p>${bucketForm}` },
@@ -1171,9 +1225,10 @@ function helpSection({ u, bks, own, O, inCloud, keySteps, bucketForm }) {
   ];
   const done = steps.filter(s => s.done).length, next = steps.findIndex(s => !s.done);
   return `<section class="panel tuto-box"><h2>Conecta tu música</h2>
-      <p>Fiora guarda tu música en un <b>bucket</b>: una carpeta en la nube de Oracle que solo tú controlas.</p>
+      <p>Fiora guarda tu música en un <b>bucket</b>: una carpeta en la nube que solo tú controlas. Puede ser de Oracle (20 GB gratis, más pasos) o de Backblaze B2 (más sencillo; 10 GB gratis y después de pago).</p>
       <div class="seg tuto-path" role="tablist">
-        <button role="tab" data-act="help-path" data-path="own" aria-selected="${path === 'own'}" class="${path === 'own' ? 'on' : ''}">${icon('cloud')}Crear mi bucket</button>
+        <button role="tab" data-act="help-path" data-path="own" aria-selected="${path === 'own'}" class="${path === 'own' ? 'on' : ''}">${icon('cloud')}Oracle</button>
+        <button role="tab" data-act="help-path" data-path="b2" aria-selected="${path === 'b2'}" class="${path === 'b2' ? 'on' : ''}">${icon('cloud')}Backblaze B2</button>
         <button role="tab" data-act="help-path" data-path="guest" aria-selected="${path === 'guest'}" class="${path === 'guest' ? 'on' : ''}">${icon('user')}Tengo un enlace</button></div>
       <div class="tuto-progress" aria-label="${done} de ${steps.length} pasos hechos"><div class="meter"><i style="width:${(done / steps.length) * 100}%"></i></div>
         <small>${done === steps.length ? '¡Todo listo!' : `${done} de ${steps.length} pasos`}</small></div>
@@ -1211,30 +1266,52 @@ async function loadShares() {
   for (const ul of $$('[data-shares]')) {
     const b = cloud.buckets().find(x => x.id === ul.dataset.shares);
     if (!b) continue;
-    try {
-      const list = await oci.listShares(b.url);
+    const form = $(`[data-form="share"][data-bid="${CSS.escape(b.id)}"]`);
+    let master = null;
+    if (cloud.isS3(b)) {
+      master = await b2Master(b.id).catch(() => null);
+      const box = $(`[data-b2-master="${CSS.escape(b.id)}"]`);
       if (!ul.isConnected || run !== sharesRun) return;
-      const form = $(`[data-form="share"][data-bid="${CSS.escape(b.id)}"]`);
-      const active = oci.activeShares(list).length;
+      if (box) setHTML(box, master ? `<p class="muted small">${icon('lock')} Clave maestra de Backblaze guardada solo en este dispositivo (…${esc(master.keyId.slice(-4))}). <button class="chip" data-act="b2-master-forget" data-bid="${esc(b.id)}">Quitar</button></p>`
+        : `<form class="stack" data-form="b2-master" data-bid="${esc(b.id)}"><small class="muted">Para crear y revocar accesos hace falta la <b>clave maestra</b> de tu cuenta de Backblaze (Application Keys → Master Application Key). Se guarda cifrada solo en este dispositivo, nunca en tu cuenta ni en el bucket.</small>
+            <label class="field">${icon('user')}<input name="keyId" placeholder="keyID de la clave maestra" autocomplete="off" spellcheck="false" required></label>
+            <label class="field">${icon('lock')}<input name="secret" type="password" placeholder="applicationKey de la clave maestra" autocomplete="new-password" required></label>
+            <div class="actions"><button class="btn">Guardar y comprobar</button></div></form>`);
+      if (!master) {
+        setHTML(ul, '<li class="muted">Añade la clave maestra para ver y crear accesos (o créalos a mano, abajo).</li>');
+        if (form) $('button', form).disabled = true;
+        continue;
+      }
+    }
+    try {
+      const list = cloud.isS3(b) ? await s3.listShares(b, master) : await oci.listShares(b.url);
+      if (!ul.isConnected || run !== sharesRun) return;
+      const MAX = cloud.isS3(b) ? s3.MAX_SHARES : oci.MAX_SHARES;
+      const active = list.filter(p => p.expires > Date.now()).length;
       setHTML(ul, list.length ? list.map(p => {
         const live = p.expires > Date.now();
-        return `<li><span class="badge-ic">${icon('user')}</span><span class="row-text"><b>${esc(p.who)}</b><small>${live ? `Solo lectura · caduca el ${fmtDay(p.expires)}` : 'Caducado'}${p.readOnly ? '' : ' · ¡no es de solo lectura!'}</small></span>
+        return `<li><span class="badge-ic">${icon('user')}</span><span class="row-text"><b>${esc(p.who)}</b><small>${live ? `Solo lectura · ${Number.isFinite(p.expires) ? `caduca el ${fmtDay(p.expires)}` : 'sin caducidad'}` : 'Caducado'}${p.readOnly ? '' : ' · ¡no es de solo lectura!'}</small></span>
           <button class="chip" data-act="share-revoke" data-bid="${esc(b.id)}" data-pid="${esc(p.id)}" data-who="${esc(p.who)}">${live ? 'Revocar' : 'Quitar'}</button></li>`;
       }).join('') : '<li class="muted">Aún no lo has compartido con nadie.</li>');
       if (form) {
-        $('button', form).disabled = active >= oci.MAX_SHARES;
-        $('button', form).title = active >= oci.MAX_SHARES ? `Ya hay ${oci.MAX_SHARES} enlaces vigentes` : '';
+        $('button', form).disabled = active >= MAX;
+        $('button', form).title = active >= MAX ? `Ya hay ${MAX} accesos vigentes` : '';
       }
     } catch (e) {
       if (ul.isConnected && run === sharesRun) setHTML(ul, `<li class="muted">No se pudieron leer los enlaces: ${esc(e.message)}</li>`);
     }
   }
 }
+// Clave maestra de Backblaze (para crear y revocar accesos): cifrada y solo en este dispositivo.
+async function b2Master(bid) {
+  const box = await db.get('kv', `b2master:${bid}`);
+  return box ? JSON.parse(await vault.unseal(box, 'b2master')) : null;
+}
 function showShareLink(who, url) {
   openSheet(`<div class="dlg"><h3>Enlace para ${esc(who)}</h3>
     <p>Envíaselo por un canal privado. Solo se muestra ahora: Fiora no lo guarda. Si se pierde, revócalo y crea otro.</p>
     <label class="field">${icon('lock')}<input readonly value="${esc(url)}" data-share-url aria-label="Enlace de solo lectura"></label>
-    <p class="muted">En Fiora: Ajustes → Nube → pegar el enlace → Conectar bucket.</p>
+    <p class="muted">En Fiora: Ajustes → Nube → pegar el enlace → Conectar bucket.${/^s3\+/.test(url) ? ' Lleva dentro una clave de solo lectura: trátalo como una contraseña.' : ''}</p>
     <div class="actions"><button class="btn ghost" data-x>Cerrar</button><button class="btn primary" data-copy>Copiar</button></div></div>`,
   e => {
     if (e.target.closest('[data-x]')) return sheet.close();
@@ -2223,12 +2300,14 @@ const ACTIONS = {
   async 'fx-reset'() { await setFx({ ...fades.DEFAULTS }); toast('Transiciones restauradas'); refresh(); },
   'help-path'(el) { helpPath = el.dataset.path; refresh(); },
   async 'sp-reset'() { await setSpatial({ mode: spatial.DEFAULTS.mode, intensity: spatial.DEFAULTS.intensity, speed: spatial.DEFAULTS.speed }); toast('Ajustes de audio espacial restaurados'); refresh(); },
+  async 'b2-master-forget'(el) { await db.del('kv', `b2master:${el.dataset.bid}`); toast('Clave maestra quitada de este dispositivo'); refresh(); },
   async 'share-revoke'(el) {
     const b = cloud.buckets().find(x => x.id === el.dataset.bid);
     if (!b || !(await confirmDlg(`¿Revocar el enlace de ${el.dataset.who}?`, `Dejará de funcionar al momento: ${el.dataset.who} ya no podrá escuchar ni descargar las canciones de «${b.name}». Lo que ya descargó en su dispositivo no se puede borrar desde aquí.`, 'Revocar'))) return;
     const t = toast('Revocando…', 0);
     try {
-      await oci.revokeShare(b.url, el.dataset.pid);
+      if (cloud.isS3(b)) await s3.revokeShare(b, await b2Master(b.id), el.dataset.pid);
+      else await oci.revokeShare(b.url, el.dataset.pid);
       // nueva clave del grupo: quien ya no puede leer el bucket deja de ver las playlists compartidas
       const rotated = await groups.rotate(b.id).catch(e => { console.warn('Grupo', e); return false; });
       t.done(rotated ? 'Enlace revocado: ya no puede escuchar el bucket ni ver las playlists que se le compartieron' : 'Enlace revocado');
@@ -2393,9 +2472,9 @@ document.addEventListener('submit', async e => {
     if (!b) return;
     const who = form.who.value.trim(), btn = $('button', form);
     btn.disabled = true;
-    const t = toast('Creando el enlace en Oracle…', 0);
+    const t = toast(cloud.isS3(b) ? 'Creando el acceso en Backblaze…' : 'Creando el enlace en Oracle…', 0);
     try {
-      const url = await oci.createShare(b.url, who, form.days.value);
+      const url = cloud.isS3(b) ? await s3.createShare(b, await b2Master(b.id), who, form.days.value) : await oci.createShare(b.url, who, form.days.value);
       t.done('Enlace creado', 2500);
       form.reset();
       showShareLink(who, url);
@@ -2403,11 +2482,45 @@ document.addEventListener('submit', async e => {
     btn.disabled = false;
     loadShares();
   }
+  if (kind === 's3') {
+    const t = toast('Comprobando el bucket…', 0);
+    try {
+      const b = await cloud.addS3Bucket(form.name.value, { endpoint: form.endpoint.value, bucket: form.bucket.value, keyId: form.keyId.value, secret: form.secret.value });
+      t.done(b.rw ? 'Bucket conectado: tu clave puede escribir, así que es tuyo' : 'Bucket conectado en solo lectura (la clave no puede escribir)', 6000);
+      cloudSync();
+    } catch (err) { t.done(err.message, 9000); }
+  }
+  if (kind === 'b2-master') {
+    const b = cloud.buckets().find(x => x.id === form.dataset.bid);
+    if (!b) return;
+    const master = { keyId: form.keyId.value.trim(), secret: form.secret.value.trim() };
+    const t = toast('Comprobando la clave maestra con Backblaze…', 0);
+    try {
+      await s3.listShares(b, master);
+      await db.put('kv', `b2master:${b.id}`, await vault.seal(JSON.stringify(master), 'b2master'));
+      t.done('Clave maestra guardada en este dispositivo', 4000);
+      refresh();
+    } catch (err) { t.done(err.message, 9000); }
+  }
+  if (kind === 's3-ro-link') {
+    const b = cloud.buckets().find(x => x.id === form.dataset.bid);
+    if (!b) return;
+    const ro = { ...b, keyId: form.keyId.value.trim(), secret: form.secret.value.trim() };
+    const t = toast('Comprobando la clave…', 0);
+    try {
+      await s3.list(ro);
+      if (await s3.canWrite(ro)) throw new Error('Esa clave puede escribir en el bucket: para compartir, crea una de solo lectura');
+      const who = form.who.value.trim() || 'esa persona';
+      t.done();
+      form.reset();
+      showShareLink(who, s3.link(b, ro.keyId, ro.secret));
+    } catch (err) { t.done(err.message, 9000); }
+  }
   if (kind === 'par') {
     const t = toast('Comprobando la conexión…', 0);
     try { await cloud.addBucket(form.name.value, form.url.value); }
     catch (err) {
-      const known = /URL|bucket|https/.test(err.message || '');
+      const known = /URL|bucket|https|enlace|clave|nube|CORS|endpoint/i.test(err.message || '');
       return t.done(known ? err.message : `No se pudo conectar (${err.message}). Revisa la URL y que tenga activado el listado de objetos.`, 7000);
     }
     t.done('Bucket conectado');
