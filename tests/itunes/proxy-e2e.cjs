@@ -1,0 +1,115 @@
+// Seguridad y funcionamiento del proxy de Apple (Edge Function «itunes»), con su manejador real
+// (proxy-server.mjs, :8772), la base de datos del emulador de Supabase (:8766, con el SQL del
+// limitador) y Apple simulado. Peticiones HTTP directas, como haría cualquiera desde fuera.
+const PROXY = process.env.PROXY || 'http://localhost:8772';
+const API = process.env.API || 'http://localhost:8766';
+const ORIGIN = 'http://localhost:8765';
+let ok = 0, fails = 0;
+const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails++; console.log('FAIL', m); } };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const login = async email => (await (await fetch(`${API}/auth/v1/token?grant_type=password`, { method: 'POST', body: JSON.stringify({ email, password: 'secreta123' }) })).json()).access_token;
+const ask = (params, { token, origin = ORIGIN, method = 'GET', headers = {} } = {}) => fetch(`${PROXY}/?${typeof params === 'string' ? params : new URLSearchParams(params)}`, {
+  method, headers: { ...(origin ? { Origin: origin } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
+});
+const log = async () => (await fetch(`${PROXY}/__log`)).json();
+const reset = () => fetch(`${PROXY}/__reset`);
+const apple = mode => fetch(`${PROXY}/__apple?mode=${mode}`);
+const sql = q => fetch(`${API}/__sql`, { method: 'POST', body: q }).then(r => r.json());
+
+(async () => {
+  await reset();
+  const A = await login('proxy-a@example.com'), B = await login('proxy-b@example.com');
+  const Q = { term: 'Rosalía DESPECHÁ', entity: 'song', country: 'es', limit: '15' };
+
+  // --- 1. Orígenes y métodos
+  let r = await ask(Q, { token: A, origin: null });
+  check(r.status === 403 && !r.headers.get('access-control-allow-origin'), '1. Sin Origin: 403 (no es un proxy para cualquiera)');
+  r = await ask(Q, { token: A, origin: 'https://otra-web.example' });
+  check(r.status === 403 && !r.headers.get('access-control-allow-origin'), '   Otro origen: 403 y sin cabeceras CORS');
+  r = await ask(Q, { origin: ORIGIN, method: 'OPTIONS' });
+  check(r.status === 204 && r.headers.get('access-control-allow-origin') === ORIGIN && /authorization/.test(r.headers.get('access-control-allow-headers')) && r.headers.get('access-control-allow-methods') === 'GET, OPTIONS', '   Preflight del origen de Fiora: 204, solo GET y las cabeceras necesarias');
+  r = await ask(Q, { token: A, method: 'POST' });
+  check(r.status === 405, '   POST: 405');
+
+  // --- 2. Parámetros: nada libre
+  const bad = [
+    [{ ...Q, callback: 'x' }, 'callback (JSONP)'], [{ ...Q, url: 'https://evil.example' }, 'url'], [{ ...Q, media: 'podcast' }, 'media'],
+    [{ ...Q, attribute: 'artistTerm' }, 'attribute'], [{ ...Q, term: '' }, 'term vacío'], [{ ...Q, term: 'a'.repeat(121) }, 'term de 121 caracteres'],
+    [{ ...Q, term: 'hola\u0000' }, 'carácter de control'], [{ ...Q, entity: 'podcast' }, 'entity'], [{ ...Q, entity: 'allTrack' }, 'entity allTrack'],
+    [{ ...Q, limit: '50' }, 'limit 50'], [{ ...Q, limit: '1.5' }, 'limit decimal'], [{ ...Q, country: 'esp' }, 'country de 3 letras'],
+    ['term=a&term=b&entity=song', 'parámetro repetido'],
+  ];
+  const statuses = [];
+  for (const [p] of bad) statuses.push((await ask(p, { token: A })).status);
+  check(statuses.every(s => s === 400), `2. Parámetros no permitidos o no válidos: 400 en los ${bad.length} casos (${bad.map(b => b[1]).join(', ')})`);
+  check((await log()).log.length === 0, '   Ninguno llega a Apple');
+
+  // --- 3. Autenticación
+  const noAuth = await ask(Q);
+  const badAuth = await ask(Q, { headers: { Authorization: 'Bearer no-es-un-jwt' } });
+  const fake = await ask(Q, { token: 'eyJhbGciOiJub25lIn0.inventado.firma' });
+  check(noAuth.status === 401 && badAuth.status === 401 && fake.status === 401, `3. Sin sesión, con un token mal formado o con uno falso: 401 (${noAuth.status}, ${badAuth.status}, ${fake.status})`);
+  check(noAuth.headers.get('access-control-allow-origin') === ORIGIN, '   Los errores llevan CORS para el origen de Fiora (la app puede leerlos)');
+  check((await log()).log.length === 0, '   Tampoco llegan a Apple');
+
+  // --- 4. Consulta correcta: solo JSON saneado, y a Apple no le llega nada de la petición original
+  r = await ask(Q, { token: A, headers: { Cookie: 'sesion=secreta', 'X-B2-Key': 'K003secretoB2', 'X-Oci-Key': 'oci-secreta', apikey: 'clave-publica' } });
+  const body = await r.json();
+  check(r.status === 200 && r.headers.get('access-control-allow-origin') === ORIGIN && /application\/json/.test(r.headers.get('content-type')) && r.headers.get('x-content-type-options') === 'nosniff', '4. Respuesta 200, JSON, con CORS solo para Fiora');
+  const items = body.results || [];
+  console.log('     ' + JSON.stringify(items));
+  check(items.length === 2 && items[0].trackName === 'DESPECHÁ' && items[0].collectionName === 'MOTOMAMI +' && items[0].trackNumber === 17 && items[0].releaseDate === '2022-07-28T07:00:00Z', '   Datos de la canción: título, álbum, pista y fecha');
+  const leaked = items.flatMap(Object.keys).filter(k => /artwork|preview|Url|Price|Explicit/i.test(k));
+  check(!leaked.length, `   Sin carátulas, enlaces, vistas previas ni precios (${leaked.join(', ') || 'ninguno'})`);
+  check(!items.some(i => i.trackName === 'DESPECHÁ (vídeo)') && !items.some(i => (i.trackName || '').length > 300), '   Fuera lo que no es una canción y los textos anómalos');
+  const odd = items.find(i => i.artistName === 'Alguien') || {};
+  check(odd.trackName === 'Hola<script>' && !('trackId' in odd) && !('releaseDate' in odd) && !('trackNumber' in odd), '   Valores no válidos (id negativo, fecha y pista imposibles, caracteres de control) se descartan');
+  let L = (await log()).log;
+  const call = L[0] || {};
+  check(L.length === 1 && call.host === 'itunes.apple.com' && call.path === '/search', `   A Apple: una petición a itunes.apple.com/search (${L.length})`);
+  check(JSON.stringify(Object.keys(call.params || {}).sort()) === '["country","entity","limit","media","term"]' && call.params.media === 'music', '   Solo con term, media=music, entity, country y limit');
+  check(JSON.stringify(call.headers) === '{"accept":"application/json"}' && call.redirect === 'error' && call.credentials === 'omit', `   Sin cookies, tokens ni claves de nada (cabeceras: ${JSON.stringify(call.headers)}), sin seguir redirecciones`);
+
+  // --- 5. Caché y deduplicación
+  r = await ask({ ...Q, term: 'rosalía   despechá' }, { token: A });
+  L = await log();
+  check(r.status === 200 && L.log.length === 1 && L.stats.cacheHits === 1, '5. La misma búsqueda (otras mayúsculas y espacios) sale de la caché, sin preguntar a Apple');
+  await reset(); await apple('delay');
+  const many = await Promise.all(Array.from({ length: 5 }, () => ask(Q, { token: A })));
+  L = await log();
+  check(many.every(x => x.status === 200) && L.log.length === 1 && L.stats.deduped === 4, `   Cinco búsquedas iguales a la vez: una sola a Apple (${L.log.length}), las otras esperan esa respuesta`);
+
+  // --- 6. Respuestas de Apple que no se aceptan
+  const upstream = {};
+  for (const m of ['html', 'jsonp', 'huge', 'notjson']) { await reset(); await apple(m); upstream[m] = (await ask(Q, { token: A })).status; }
+  check(Object.values(upstream).every(s => s === 502), `6. Si Apple no devuelve JSON válido (HTML, JSONP, demasiado grande, roto): 502 (${JSON.stringify(upstream)})`);
+  await reset(); await apple('slow');
+  let t0 = Date.now(); r = await ask(Q, { token: A });
+  check(r.status === 504 && Date.now() - t0 < 10000, `   Apple no contesta: 504 a los ${((Date.now() - t0) / 1000).toFixed(1)} s (no se queda colgado)`);
+  await reset(); await apple('limit');
+  r = await ask(Q, { token: A });
+  check(r.status === 503 && r.headers.get('retry-after') === '60' && /Retry-After/.test(r.headers.get('access-control-expose-headers')), '   Apple limita (403): 503 con Retry-After: 60, legible desde Fiora');
+  await apple('ok');
+  r = await ask({ ...Q, term: 'otra búsqueda' }, { token: A });
+  check(r.status === 503 && (await log()).log.length === 1, '   Durante ese minuto no se le vuelve a preguntar a Apple');
+
+  // --- 7. Límites (en la base de datos, por persona y en total)
+  await reset(); await sql('delete from public.itunes_usage');
+  while (new Date().getSeconds() > 35) await sleep(1000);         // que la prueba no cruce el cambio de minuto
+  const st = [];
+  for (let i = 1; i <= 19; i++) st.push((await ask({ ...Q, term: `búsqueda ${i}` }, { token: A })).status);
+  L = await log();
+  check(st.slice(0, 18).every(s => s === 200) && st[18] === 429 && L.log.length === 18, `7. Hacia Apple, como mucho 18 por minuto: la 19.ª da 429 y no llega a Apple (${L.log.length} a Apple)`);
+  r = await ask({ ...Q, term: 'búsqueda 3' }, { token: A });
+  check(r.status === 200, '   Lo que ya está en caché sigue funcionando (no gasta cupo de Apple)');
+  const sb = [];
+  for (let i = 0; i < 31; i++) sb.push((await ask({ ...Q, term: 'búsqueda 3' }, { token: B })).status);
+  r = await ask({ ...Q, term: 'búsqueda 3' }, { token: B });
+  check(sb.slice(0, 30).every(s => s === 200) && sb[30] === 429 && Number(r.headers.get('retry-after')) > 0, `   Por persona, como mucho 30 por minuto (también desde la caché): la 31.ª da 429 con Retry-After ${r.headers.get('retry-after')} s`);
+  const rows = await sql('select bucket from public.itunes_usage order by 1');
+  check(rows.every(x => /^(global:m|u:[0-9a-f-]{36}:[md])$/.test(x.bucket)), '   La base de datos solo guarda contadores por minuto y día (ni búsquedas ni correos)');
+
+  console.log(`\n${ok} comprobaciones correctas, ${fails} fallos`);
+  process.exit(fails ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

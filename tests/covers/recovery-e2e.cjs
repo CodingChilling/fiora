@@ -4,12 +4,15 @@
 // un rato y se vuelven a probar, y MusicBrainz se reintenta con espera y se va más despacio. Todo simulado.
 // Necesita la app en :8765 y ffmpeg.
 const { chromium } = require('playwright');
+const { routeItunes } = require('../itunes/mock.cjs');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
 const APP = process.env.APP || 'http://localhost:8765/';
+const API = process.env.API || 'http://localhost:8766';
+const SB = 'https://rabhgmnjvxwlttlviywc.supabase.co';
 let ok = 0, fails = 0;
 const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails++; console.log('FAIL', m); } };
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fiora-recuperar-'));
@@ -22,11 +25,12 @@ const PNG = fs.readFileSync(path.join(DIR, 'p.png'));
   const errs = [], calls = { apple: 0, mb: 0, piped: 0 };
   const mode = { apple: 'fail-once', mb: 'fail-twice', piped: 'down' };
   const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(body) });
-  await ctx.route('https://itunes.apple.com/**', route => {
+  await ctx.route(SB + '/**', async route => { try { await route.fulfill({ response: await route.fetch({ url: route.request().url().replace(SB, API) }) }); } catch { await route.abort('failed').catch(() => {}); } });
+  // Apple a través del proxy: la primera vez contesta que Apple está limitando (503, Retry-After 60).
+  await routeItunes(ctx, SB, ({ term }) => {
     calls.apple++;
-    if (mode.apple === 'fail-once') { mode.apple = 'ok'; return route.abort('failed'); }   // limita sin CORS
-    const term = new URL(route.request().url()).searchParams.get('term') || '';
-    json(route, { results: /DESPECHÁ/.test(term) ? [{ trackName: 'DESPECHÁ', artistName: 'ROSALÍA', collectionName: 'MOTOMAMI +', releaseDate: '2022-07-28T00:00:00Z', trackNumber: 17 }] : [] });
+    if (mode.apple === 'fail-once') { mode.apple = 'ok'; return { status: 503, retry: 60 }; }
+    return /DESPECHÁ/.test(term) ? [{ trackName: 'DESPECHÁ', artistName: 'ROSALÍA', collectionName: 'MOTOMAMI +', releaseDate: '2022-07-28T00:00:00Z', trackNumber: 17 }] : [];
   });
   await ctx.route('https://musicbrainz.org/**', route => {
     calls.mb++;
@@ -48,10 +52,11 @@ const PNG = fs.readFileSync(path.join(DIR, 'p.png'));
   await page.goto(APP + '#/inicio');
   await page.waitForFunction(() => !!document.querySelector('#view'));
   const ev = (fn, arg) => page.evaluate(fn, arg);
+  await ev(async () => (await import('./js/account.js')).signIn('recuperar@example.com', 'secreta123'));
   // Adelanta el reloj de la página (las pausas son de minutos).
   const advance = ms => ev(ms => { const real = Date.now.bind(Date), base = window.__shift || 0; window.__shift = base + ms; Date.now = () => real() + ms; }, ms);
 
-  // 1. Apple falla una vez (como cuando limita sin CORS) y MusicBrainz dos: se reintenta con espera.
+  // 1. Apple (a través del proxy) limita una vez y MusicBrainz falla dos: se reintenta con espera.
   let t0 = Date.now();
   const r1 = await ev(async () => { const c = await import('./js/covers.js'); c.resetTrouble(); return { res: await c.albumOf({ title: 'DESPECHÁ', artist: 'ROSALÍA' }), trouble: c.troubles() }; });
   console.log(`     ${JSON.stringify(r1)} en ${((Date.now() - t0) / 1000).toFixed(1)} s`);

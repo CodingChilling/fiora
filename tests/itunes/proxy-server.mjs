@@ -1,0 +1,51 @@
+// Servidor de prueba que ejecuta el manejador REAL de la Edge Function «itunes» (core.ts) en Node.
+// La base de datos es la del emulador de Supabase (:8766, con el SQL del limitador cargado) y Apple se
+// simula aquí mismo: así se prueba todo salvo el runtime de Deno y el Apple real.
+// Arranque: node --experimental-strip-types proxy-server.mjs   (puerto 8772)
+//   /__apple?mode=ok|delay|slow|limit|html|jsonp|huge|notjson|error   cómo contesta el Apple simulado
+//   /__log      peticiones que han llegado al Apple simulado (URL y cabeceras)
+//   /__reset    vacía el registro y crea un manejador nuevo (caché vacía)
+import http from 'node:http';
+import { createHandler } from '../../supabase/functions/itunes/core.ts';
+
+const PORT = +process.env.PORT || 8772;
+const SB = process.env.SB || 'http://localhost:8766';
+const ORIGINS = (process.env.ORIGINS || 'http://localhost:8765').split(',');
+let mode = 'ok', log = [], handler;
+
+const CATALOG = [
+  { wrapperType: 'track', kind: 'song', trackId: 11, collectionId: 1, artistId: 5, trackName: 'DESPECHÁ', artistName: 'ROSALÍA', collectionName: 'MOTOMAMI +', collectionArtistName: 'ROSALÍA', releaseDate: '2022-07-28T07:00:00Z', trackNumber: 17, trackCount: 22, discNumber: 1, primaryGenreName: 'Latin',
+    artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg', previewUrl: 'https://audio-ssl.itunes.apple.com/x.m4a', trackViewUrl: 'https://music.apple.com/x', trackPrice: 1.29, collectionExplicitness: 'notExplicit' },
+  { wrapperType: 'track', kind: 'music-video', trackId: 12, trackName: 'DESPECHÁ (vídeo)', artistName: 'ROSALÍA' },      // no es una canción: fuera
+  { wrapperType: 'track', kind: 'song', trackId: 13, trackName: 'x'.repeat(400), artistName: 'Largo' },                   // texto demasiado largo: fuera
+  { wrapperType: 'track', kind: 'song', trackId: -1, trackName: 'Hola\u0000<script>', artistName: 'Alguien', releaseDate: 'mañana', trackNumber: 5000 },
+];
+const appleFetch = async (url, init) => {
+  const u = new URL(url);
+  log.push({ url, host: u.host, path: u.pathname, params: Object.fromEntries(u.searchParams), headers: Object.fromEntries(new Headers(init?.headers || {})), redirect: init?.redirect, credentials: init?.credentials });
+  const res = (body, status = 200, type = 'text/javascript; charset=utf-8') => new Response(body, { status, headers: { 'Content-Type': type } });
+  if (mode === 'error') throw new TypeError('fetch failed');
+  if (mode === 'slow') { await new Promise((r, j) => { const t = setTimeout(r, 15000); init?.signal?.addEventListener('abort', () => { clearTimeout(t); j(new Error('aborted')); }); }); }
+  if (mode === 'delay') await new Promise(r => setTimeout(r, 600));
+  if (mode === 'limit') return res('', 403, 'text/html');
+  if (mode === 'html') return res('<html>no</html>', 200, 'text/html');
+  if (mode === 'jsonp') return res(`cb(${JSON.stringify({ results: CATALOG })})`);
+  if (mode === 'huge') return res(JSON.stringify({ results: [], pad: 'x'.repeat(700 * 1024) }));
+  if (mode === 'notjson') return res('{ "results": [ ');
+  return res(JSON.stringify({ resultCount: CATALOG.length, results: /despech/i.test(u.searchParams.get('term') || '') ? CATALOG : [] }));
+};
+const fetchFor = (url, init) => (String(url).startsWith('https://itunes.apple.com/') ? appleFetch(url, init) : String(url).startsWith(SB) ? fetch(url, init) : Promise.reject(new Error(`Salida no permitida en la prueba: ${url}`)));
+const fresh = () => { handler = createHandler({ supabaseUrl: SB, publicKey: 'clave-publica', allowedOrigins: ORIGINS }, { fetch: fetchFor }); };
+fresh();
+
+http.createServer(async (req, res) => {
+  const u = new URL(req.url, `http://${req.headers.host}`);
+  if (u.pathname === '/__apple') { mode = u.searchParams.get('mode') || 'ok'; res.writeHead(200); return res.end(mode); }
+  if (u.pathname === '/__log') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ log, stats: handler.stats })); }
+  if (u.pathname === '/__reset') { log = []; mode = 'ok'; fresh(); res.writeHead(200); return res.end('ok'); }
+  const chunks = []; for await (const c of req) chunks.push(c);
+  const request = new Request(`http://localhost:${PORT}${req.url}`, { method: req.method, headers: req.headers, body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? undefined : Buffer.concat(chunks) });
+  const r = await handler(request);
+  res.writeHead(r.status, Object.fromEntries(r.headers));
+  res.end(Buffer.from(await r.arrayBuffer()));
+}).listen(PORT, () => console.log(`Proxy de Apple (manejador real) en :${PORT}`));

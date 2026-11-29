@@ -5,6 +5,7 @@
 // las respuestas de sus API. Necesita la app en :8765, el emulador de Supabase en :8766 y el de
 // Oracle en :8769 (ver README.md), y ffmpeg para crear los archivos de prueba.
 const { chromium } = require('playwright');
+const { routeItunes } = require('../itunes/mock.cjs');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -88,28 +89,20 @@ const GROUPS = [
     const byArtist = /^artist:/.test(qy);    // otros discos del artista
     const groups = !u.pathname.includes('release-group') ? [] : byArtist
       ? (/"Otro"/.test(qy) ? [{ id: 'rg-otro', title: 'Disco de Otro', 'primary-type': 'Album', score: 100, 'artist-credit': [{ name: 'Otro', artist: { name: 'Otro' } }] }] : [])
-      : GROUPS.filter(g => qy.toLowerCase().includes(`"${g.title.toLowerCase().replace(/[+]/g, '\\+')}"`));
+      : GROUPS.filter(g => qy.toLowerCase().includes(`releasegroup:"${g.title.toLowerCase().replace(/[+]/g, '\\+')}`));
     route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(u.pathname.includes('recording') ? { recordings: [] } : { 'release-groups': groups }) });
   });
-  // Apple (iTunes Search API): conoce YHLQMDLG; MOTOMAMI y el resto no, así que van a MusicBrainz.
+  // Apple, a través del proxy (Edge Function «itunes»): solo identifica discos (sabe el de «Despechá»).
+  // El navegador nunca debe hablar con Apple directamente, ni pedir sus carátulas.
   const appleRoutes = async c => {
-    await c.route('https://itunes.apple.com/**', route => {
-      const u = new URL(route.request().url());
-      appleCalls.push({ at: Date.now(), term: u.searchParams.get('term'), entity: u.searchParams.get('entity') });
-      const ent = u.searchParams.get('entity'), term = u.searchParams.get('term');
-      const hit = ent === 'album' && /YHLQMDLG/i.test(term);
-      const song = ent === 'song' && /Bad Bunny Yo Perreo Sola/i.test(term);
-      const results = song ? [{ trackName: 'Yo Perreo Sola', collectionName: 'YHLQMDLG', artistName: 'Bad Bunny', collectionId: 2, artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/yhlq/100x100bb.jpg' }] : hit ? [
-        { collectionId: 1, collectionName: 'YHLQMDLG', artistName: 'Otro Artista', artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/falso/100x100bb.jpg' },   // otro artista: no vale
-        { collectionId: 2, collectionName: 'YHLQMDLG', artistName: 'Bad Bunny', trackCount: 20, artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/yhlq/100x100bb.jpg' },
-      ] : [];
-      route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ resultCount: results.length, results }) });
+    await routeItunes(c, SB, ({ term, entity, auth }) => {
+      appleCalls.push({ at: Date.now(), term, entity, auth });
+      return entity === 'song' && /Rosalía Despechá/i.test(term) ? [{ wrapperType: 'track', trackName: 'DESPECHÁ', collectionName: 'MOTOMAMI +', artistName: 'ROSALÍA', trackNumber: 17 }] : [];
     });
-    await c.route('https://is1-ssl.mzstatic.com/**', route => {
-      artCalls.push(new URL(route.request().url()).pathname);
-      route.fulfill({ contentType: 'image/jpeg', headers: { 'Access-Control-Allow-Origin': '*' }, body: JPG });
-    });
+    await c.route('https://itunes.apple.com/**', route => { directApple.push(route.request().url()); route.abort('failed'); });
+    await c.route('https://is1-ssl.mzstatic.com/**', route => { artCalls.push(new URL(route.request().url()).pathname); route.abort('failed'); });
   };
+  const directApple = [];
   await appleRoutes(ctx);
   // YouTube Music a través de Piped: la lista de servidores da dos; el primero está caído.
   const pipedCalls = [], ytImgs = [];
@@ -178,7 +171,7 @@ const GROUPS = [
   check((await page.innerText('#sheet')).includes('Buscar portada'), '2. El menú de una canción sin portada ofrece «Buscar portada»');
   await page.keyboard.press('Escape'); await page.waitForTimeout(200);
 
-  const pending = without - 3;   // Safaera y Yo Perreo Sola (Apple) y Luna (YouTube Music) no necesitan la IA
+  const pending = without - 4;   // Safaera, Saoko y Yo Perreo Sola (MusicBrainz) y Luna (YouTube Music) no necesitan la IA
 
   // --- búsqueda de verdad
   await page.goto(APP + '#/inicio'); await page.goto(APP + '#/ajustes/desarrollador');
@@ -206,23 +199,24 @@ const GROUPS = [
   const took = (Date.now() - t0) / 1000;
   const sentToAi = aiCalls.length ? JSON.parse(aiCalls[0].messages.find(m => m.role === 'user').content).canciones.map(c => c.titulo) : [];
   check(by('Safaera').coverId && by('Safaera').coverId === by('Yo Perreo Sola').coverId && by('Safaera').source === 'exact',
-    '3. Sin IA: «Safaera» y «Yo Perreo Sola» salen directamente de Apple con el título, el artista y el álbum del archivo (la misma portada para las dos)');
+    '3. Sin IA: «Safaera» y «Yo Perreo Sola» reciben la portada de su disco de Cover Art Archive, la misma para las dos');
   check(by('Luna').source === 'exact' && ytImgs.includes('/luna=w600-h600-l90-rj'),
     '   «Luna», que solo está en YouTube Music, sale de allí (vía Piped), pidiendo la portada a 600 px');
   check(pipedCalls.filter(c => c === '1').length === 1 && pipedCalls.some(c => c.startsWith('2:')),
     '   Un servidor de Piped caído se descarta a la primera y se sigue con el siguiente');
   check(by('Tití').source === 'artist' && ytImgs.includes('/video-titi.jpg'), '   Una miniatura de vídeo (16:9) de YouTube no se acepta como portada');
-  check(sentToAi.length === pending && !sentToAi.includes('Luna') && !sentToAi.includes('Safaera') && !sentToAi.includes('Yo Perreo Sola') && sentToAi.includes('Track 01'),
+  check(sentToAi.length === pending && !sentToAi.includes('Luna') && !sentToAi.includes('Safaera') && !sentToAi.includes('Yo Perreo Sola') && !sentToAi.includes('Saoko') && sentToAi.includes('Track 01'),
     `   A la IA solo van las que no se encuentran así o cuyos datos no dicen nada (${sentToAi.length}: ${sentToAi.join(', ')})`);
-  const yhlqApple = appleCalls.filter(c => /YHLQMDLG|Yo Perreo Sola/.test(c.term)).length;
-  check(yhlqApple === 1 && artCalls.filter(p => p.includes('/yhlq/600x600bb.jpg')).length === 1 && !artCalls.some(p => p.includes('falso')),
-    '   Las dos son del mismo disco: una sola consulta a Apple y una sola descarga, a 600 px, y nunca la de otro artista con el mismo título');
-  const yhlqSearches = mbCalls.filter(c => /releasegroup:"YHLQMDLG"/.test(c.query)).length;
+  const asked = appleCalls.map(c => c.term).sort();
+  check(asked.join('|') === 'Bad Bunny Tití|Canela Luna|Otro Única|Rosalía Despechá' && appleCalls.every(c => c.entity === 'song' && /^Bearer \S+\.\S+\.\S+$/.test(c.auth)),
+    `   Apple solo se consulta para las que no traen álbum, una vez cada una, a través del proxy y con la sesión (${asked.join(', ')})`);
+  check(!appleCalls.some(c => /Safaera|Saoko|Perreo|Maqueta/.test(c.term)), '   Las que ya traen su álbum (en las etiquetas o en la carpeta) no se preguntan a Apple');
+  check(!directApple.length && !artCalls.length, `   El navegador nunca habla con Apple directamente ni descarga sus carátulas (${directApple.length} y ${artCalls.length})`);
+  check(mbCalls.some(c => /releasegroup:"YHLQMDLG/.test(c.query)) && caaCalls.includes('/release-group/rg-yhlq/front-500') && !caaCalls.includes('/release-group/rg-falso/front-500'), '   La imagen de YHLQMDLG sale de Cover Art Archive, y nunca la de otro artista con el mismo título');
   const gaps = mbCalls.slice(1).map((c, i) => c.at - mbCalls[i].at);
-  check(yhlqSearches === 0, '   YHLQMDLG, que ya salió de Apple, no se busca en MusicBrainz');
-  check(mbCalls.some(c => /releasegroup:"MOTOMAMI"/.test(c.query)) && caaCalls.includes('/release-group/rg-moto/front-500'), '   MOTOMAMI, que Apple no tiene, sale de MusicBrainz');
-  const perMin = Math.max(...appleCalls.map(c => appleCalls.filter(d => d.at >= c.at && d.at - c.at < 60000).length));
-  check(perMin <= 20, `   Como mucho 20 consultas por minuto a Apple (${appleCalls.length} en total, máximo ${perMin} en un minuto)`);
+  check(mbCalls.some(c => /releasegroup:"MOTOMAMI"/i.test(c.query)) && caaCalls.includes('/release-group/rg-moto/front-500'), '   MOTOMAMI sale de MusicBrainz');
+  const perMin = Math.max(0, ...appleCalls.map(c => appleCalls.filter(d => d.at >= c.at && d.at - c.at < 60000).length));
+  check(perMin <= 18, `   Como mucho 18 consultas por minuto a Apple (${appleCalls.length} en total, máximo ${perMin} en un minuto)`);
   console.log(`     (búsqueda y escritura de las ${pending} restantes: ${took.toFixed(1)} s)`);
   check(gaps.every(g => g >= 1000), `   Como mucho una consulta por segundo a MusicBrainz (${mbCalls.length} consultas, mínimo ${Math.min(...gaps)} ms entre ellas)`);
   check(mbCalls.every(c => !/@|secreta|portadas@/.test(c.query)), '   A MusicBrainz solo llegan el disco, el artista y el título');
@@ -279,21 +273,22 @@ const GROUPS = [
   check(ended && nueva?.coverId && nueva.source === 'generated', `   Si la IA no contesta, se abandona a los 7 s (90 s en la app) y se sigue sin ella: la canción recibe portada igualmente (${nueva?.source || 'ninguna'})`);
   aiHang = false;
 
-  // --- si el navegador no deja leer a Apple (CORS), se sigue solo con MusicBrainz
+  // --- sin sesión no se usa Apple (el proxy la exige): se sigue con MusicBrainz
   const ctx3 = await b.newContext();
-  let appleBlocked = 0;
-  await ctx3.route('https://itunes.apple.com/**', route => { appleBlocked++; route.abort('failed'); });
+  const proxyCalls3 = [], direct3 = [];
+  await routeItunes(ctx3, SB, ({ term }) => { proxyCalls3.push(term); return []; });
+  await ctx3.route('https://itunes.apple.com/**', route => { direct3.push(1); route.abort('failed'); });
   await ctx3.route(/piped|kavin\.rocks|r4fo/, route => route.abort('failed'));   // sin Piped tampoco
-  await ctx3.route('https://musicbrainz.org/**', route => { const qy = new URL(route.request().url()).searchParams.get('query') || ''; route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ 'release-groups': GROUPS.filter(g => qy.includes(`"${g.title}"`)) }) }); });
+  await ctx3.route('https://musicbrainz.org/**', route => { const qy = new URL(route.request().url()).searchParams.get('query') || ''; route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ 'release-groups': GROUPS.filter(g => qy.includes(`"${g.title}"`)), recordings: [] }) }); });
   await ctx3.route('https://coverartarchive.org/**', route => route.fulfill(/rg-(yhlq|moto)\/front-500$/.test(new URL(route.request().url()).pathname) ? { contentType: 'image/jpeg', headers: { 'Access-Control-Allow-Origin': '*' }, body: JPG } : { status: 404, body: '' }));
   const p3 = await ctx3.newPage();
   await p3.goto(APP + '#/inicio'); await p3.waitForSelector('#nav-links a');
   const r3 = await p3.evaluate(async () => {
     const c = await import('./js/covers.js');
-    const a = await c.find([{ album: 'YHLQMDLG', artist: 'Bad Bunny' }]), m = await c.find([{ album: 'MOTOMAMI', artist: 'ROSALÍA' }]);
-    return [a?.from, m?.from];
+    const a = await c.find([{ album: 'YHLQMDLG', artist: 'Bad Bunny' }]), m = await c.find([{ title: 'Saoko', album: 'MOTOMAMI', artist: 'ROSALÍA' }]), n = await c.albumOf({ title: 'Yo Perreo Sola', artist: 'Bad Bunny' });
+    return [a?.from, m?.from, n];
   });
-  check(r3[0] === 'musicbrainz' && r3[1] === 'musicbrainz' && appleBlocked === 1, `12. Si el navegador no deja leer a Apple, se sigue con MusicBrainz sin volver a intentarlo con Apple (${appleBlocked} intento)`);
+  check(r3[0] === 'musicbrainz' && r3[1] === 'musicbrainz' && r3[2] === null && !proxyCalls3.length && !direct3.length, `12. Sin sesión no se consulta Apple (ni el proxy ni directamente) y las portadas salen de MusicBrainz (${proxyCalls3.length} y ${direct3.length} consultas)`);
 
   check(!errs.length, 'Sin errores de JavaScript' + (errs.length ? `: ${errs.slice(0, 3).join(' | ')}` : ''));
   await b.close();

@@ -5,6 +5,8 @@
 // La IA, Apple y MusicBrainz se simulan. Necesita la app en :8765, Supabase en :8766, Oracle en :8769
 // (ver README.md) y ffmpeg/ffprobe.
 const { chromium } = require('playwright');
+const { routeItunes } = require('../itunes/mock.cjs');
+const directApple = [];
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -60,15 +62,16 @@ const AI_KNOWS = { 'track 03': { title: 'Luz de Luna', artist: 'Lunares' }, 'tra
     const out = songs.map(s => { const k = AI_KNOWS[s.titulo.toLowerCase()]; return k ? { i: s.i, known: true, ...k } : { i: s.i, known: false, title: '', artist: '' }; });
     json(route, { choices: [{ message: { content: JSON.stringify({ songs: out }) }, finish_reason: 'stop' }] });
   });
-  await ctx.route('https://itunes.apple.com/**', route => {
-    const term = new URL(route.request().url()).searchParams.get('term') || '';
+  // Apple, a través del proxy (Edge Function «itunes»); el navegador nunca habla con Apple directamente.
+  await ctx.route('https://itunes.apple.com/**', route => { directApple.push(1); route.abort('failed'); });
+  await routeItunes(ctx, SB, ({ term }) => {
     const R = [];
     if (/^Rosalía Saoko$/i.test(term)) R.push({ trackName: 'SAOKO', artistName: 'ROSALÍA', collectionName: 'MOTOMAMI', trackNumber: 3 });
     if (/^Dua Lipa dont start now$/i.test(term)) R.push({ trackName: 'Don’t Start Now', artistName: 'Dua Lipa', collectionName: 'Future Nostalgia', trackNumber: 2 });
     if (/^Lunares Luz de Luna$/i.test(term)) R.push({ trackName: 'Luz de Luna', artistName: 'Lunares', collectionName: 'Noches', trackNumber: 3 });
     if (/^The Beatles hey jude$/i.test(term)) R.push({ trackName: 'Hey Jude (Remastered 2015)', artistName: 'The Beatles', collectionName: '1 (Remastered)', trackNumber: 21 });
     if (/^Banda X La Inventada$/i.test(term)) R.push({ trackName: 'La Inventada', artistName: 'Otra Banda', collectionName: 'Nada', trackNumber: 1 });   // otro artista
-    json(route, { resultCount: R.length, results: R });
+    return R;
   });
   await ctx.route('https://musicbrainz.org/**', route => {
     const qy = new URL(route.request().url()).searchParams.get('query') || '';
@@ -189,6 +192,7 @@ const AI_KNOWS = { 'track 03': { title: 'Luz de Luna', artist: 'Lunares' }, 'tra
   check(await until(() => /El título ya estaba bien/.test(document.querySelector('#toasts').innerText), null, 20000), '   Si ya está bien, lo dice y no cambia nada');
   await allSaved();
 
+  check(!directApple.length, `Ninguna consulta directa del navegador a Apple (${directApple.length})`);
   check(!errs.length, 'Sin errores de JavaScript' + (errs.length ? `: ${errs.slice(0, 3).join(' | ')}` : ''));
   await b.close();
   fs.rmSync(TMP, { recursive: true, force: true });

@@ -68,7 +68,7 @@ http.createServer(async (req, res) => {
         user = [...users.values()].find(x => x.id === id);
         if (!user) return send(res, 400, { error_code: 'invalid_grant', msg: 'Invalid Refresh Token' });
       }
-      const t = crypto.randomUUID();
+      const t = `eyJhbGciOiJub25lIn0.${crypto.randomUUID()}.prueba`;   // con forma de JWT (tres partes)
       tokens.set(t, user.id);
       return send(res, 200, { access_token: t, refresh_token: 'r-' + t, expires_in: 3600, user });
     }

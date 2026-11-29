@@ -1,0 +1,96 @@
+// Cadena completa en el navegador: Fiora (covers.js) → Edge Function «itunes» con su manejador real
+// (proxy-server.mjs, :8772) → límite en la base de datos del emulador de Supabase (:8766) → Apple
+// simulado. Comprueba también que la CSP sigue siendo restrictiva y que no se ejecuta nada de Apple.
+// Necesita la app en :8765, el emulador en :8766 (con el SQL del limitador) y el proxy en :8772.
+const { chromium } = require('playwright');
+
+const APP = process.env.APP || 'http://localhost:8765/';
+const API = process.env.API || 'http://localhost:8766';
+const PROXY = process.env.PROXY || 'http://localhost:8772';
+const SB = 'https://rabhgmnjvxwlttlviywc.supabase.co';
+let ok = 0, fails = 0;
+const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails++; console.log('FAIL', m); } };
+const plog = async () => (await fetch(`${PROXY}/__log`)).json();
+
+(async () => {
+  await fetch(`${PROXY}/__reset`);
+  await fetch(`${API}/__sql`, { method: 'POST', body: 'delete from public.itunes_usage' });
+  const b = await chromium.launch();
+  const errs = [], toProxy = [], direct = [], scripts = [];
+  const setup = async ctx => {
+    await ctx.route(SB + '/**', async route => { try { await route.fulfill({ response: await route.fetch({ url: route.request().url().replace(SB, API) }) }); } catch { await route.abort('failed').catch(() => {}); } });
+    // La Edge Function: se reenvía tal cual (cabeceras incluidas) al manejador real.
+    await ctx.route(url => url.href.startsWith(`${SB}/functions/v1/itunes`), async route => {
+      const u = new URL(route.request().url());
+      toProxy.push({ method: route.request().method(), q: u.search });
+      await route.fulfill({ response: await route.fetch({ url: `${PROXY}/${u.search}` }) });
+    });
+    await ctx.route(/itunes\.apple\.com|mzstatic\.com/, route => { direct.push(route.request().url()); route.abort('failed'); });
+    // MusicBrainz no conoce nada (contesta vacío); Piped y Cover Art Archive no se usan aquí.
+    await ctx.route('https://musicbrainz.org/**', route => route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"recordings":[],"release-groups":[]}' }));
+    await ctx.route(/piped|kavin\.rocks|coverartarchive/, route => route.abort('failed'));
+  };
+  const ctx = await b.newContext();
+  await setup(ctx);
+  const page = await ctx.newPage();
+  page.on('pageerror', e => errs.push(e.message));
+  page.on('request', r => { if (r.resourceType() === 'script' && !r.url().startsWith(APP)) scripts.push(r.url()); });
+  await page.goto(APP + '#/inicio');
+  await page.waitForFunction(() => !!document.querySelector('#view'));
+  await page.evaluate(async () => (await import('./js/account.js')).signIn('cadena@example.com', 'secreta123'));
+
+  // --- 1. Álbum de una canción, con Apple a través del proxy
+  const r1 = await page.evaluate(async () => (await import('./js/covers.js')).albumOf({ title: 'DESPECHÁ', artist: 'ROSALÍA' }));
+  let L = await plog();
+  check(r1?.album === 'MOTOMAMI +' && r1.from === 'apple' && r1.trackNo === 17 && r1.year === 2022, `1. Álbum identificado por Apple a través del proxy: ${JSON.stringify(r1)}`);
+  check(toProxy.filter(x => x.method === 'GET').length === 1, '   Una sola consulta al proxy');
+  // (Playwright no deja ver el preflight del navegador: se comprueba con las mismas cabeceras que manda Fiora)
+  const pre = await fetch(`${PROXY}/?term=x&entity=song`, { method: 'OPTIONS', headers: { Origin: 'http://localhost:8765', 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'apikey,authorization' } });
+  const allowH = pre.headers.get('access-control-allow-headers') || '';
+  check(pre.status === 204 && pre.headers.get('access-control-allow-origin') === 'http://localhost:8765' && /apikey/.test(allowH) && /authorization/.test(allowH), '   El preflight CORS con las cabeceras de Fiora (apikey, authorization) se acepta');
+  check(L.log.length === 1 && JSON.stringify(L.log[0].headers) === '{"accept":"application/json"}', `   A Apple llega una petición limpia (cabeceras: ${JSON.stringify(L.log[0]?.headers)})`);
+  check(!direct.length && !scripts.length, `   Nada directo a Apple ni scripts de fuera (${direct.length}, ${scripts.length})`);
+
+  // --- 2. Caché en el dispositivo y consultas iguales compartidas
+  const before = toProxy.length;
+  const r2 = [await page.evaluate(async () => (await import('./js/covers.js')).albumOf({ title: 'DESPECHÁ', artist: 'ROSALÍA' }))];
+  check(r2[0]?.album === 'MOTOMAMI +' && toProxy.length === before, '2. La misma búsqueda sale de la caché del dispositivo, sin volver al proxy');
+  r2.push(await page.evaluate(async () => (await import('./js/covers.js')).titleOf({ title: 'despecha', artist: 'ROSALÍA' })));
+  check(r2[1]?.title === 'DESPECHÁ' && r2[1].from === 'apple', '   (y sirve también para el título oficial: «despecha» → «DESPECHÁ»)');
+  await fetch(`${PROXY}/__reset`);
+  const n0 = toProxy.filter(x => x.method === 'GET').length;
+  await page.evaluate(async () => { const c = await import('./js/covers.js'); await Promise.all([1, 2, 3].map(() => c.albumOf({ title: 'Hola', artist: 'Nadie' }))); });
+  check(toProxy.filter(x => x.method === 'GET').length - n0 === 1, '   Tres búsquedas iguales a la vez: una sola consulta al proxy');
+
+  // --- 3. El límite de la base de datos llega hasta Fiora: deja descansar a Apple y sigue sin él
+  await fetch(`${API}/__sql`, { method: 'POST', body: "update public.itunes_usage set hits = 18 where bucket = 'global:m'" });
+  const r3 = await page.evaluate(async () => { const c = await import('./js/covers.js'); c.resetTrouble(); const a = await c.albumOf({ title: 'Otra', artist: 'Distinta' }); return { a, t: c.troubles() }; });
+  L = await plog();
+  check(r3.a === null && r3.t.some(x => /Apple \(limita las consultas\)/.test(x)) && !L.log.some(x => /Distinta/.test(x.params.term)), `3. Cupo de Apple agotado (18/min): el proxy no consulta a Apple y Fiora lo explica (${r3.t.join(', ')})`);
+  const n1 = toProxy.length;
+  await page.evaluate(async () => (await import('./js/covers.js')).albumOf({ title: 'Otra más', artist: 'Distinta' }));
+  check(toProxy.length === n1, '   Y durante el descanso no vuelve a preguntar');
+
+  // --- 4. Sin sesión no se usa (y el proxy no lo permitiría)
+  const ctx2 = await b.newContext();
+  await setup(ctx2);
+  const p2 = await ctx2.newPage();
+  await p2.goto(APP + '#/inicio');
+  const n2 = toProxy.length;
+  const r4 = await p2.evaluate(async () => (await import('./js/covers.js')).albumOf({ title: 'DESPECHÁ', artist: 'ROSALÍA' }));
+  check(r4 === null && toProxy.length === n2, '4. Sin sesión, Fiora no llama al proxy');
+  const raw = await fetch(`${PROXY}/?term=x&entity=song`, { headers: { Origin: 'http://localhost:8765' } });
+  check(raw.status === 401, '   y el proxy rechaza a quien llame sin sesión (401)');
+
+  // --- 5. La política de seguridad sigue igual de cerrada
+  const csp = await page.evaluate(() => document.querySelector('meta[http-equiv="Content-Security-Policy"]').content);
+  const scriptSrc = (/script-src ([^;]+)/.exec(csp) || [])[1];
+  check(scriptSrc === "'self'" && !/itunes|apple|unsafe-eval/.test(csp), `5. CSP: script-src '${scriptSrc}' (sin Apple, sin eval)`);
+  const tags = await page.evaluate(() => [...document.querySelectorAll('script[src]')].map(s => s.src).filter(s => !s.startsWith(location.origin)));
+  check(!tags.length, '   Ninguna etiqueta script de fuera en la página');
+
+  check(!errs.length, 'Sin errores de JavaScript' + (errs.length ? `: ${errs.join(' | ')}` : ''));
+  await b.close();
+  console.log(`\n${ok} comprobaciones correctas, ${fails} fallos`);
+  process.exit(fails ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

@@ -3,6 +3,8 @@
 // La IA, Apple y MusicBrainz se simulan. Necesita la app en :8765, Supabase en :8766, Oracle en :8769
 // (ver README.md) y ffmpeg/ffprobe.
 const { chromium } = require('playwright');
+const { routeItunes } = require('../itunes/mock.cjs');
+const directApple = [];
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -60,28 +62,31 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
     const out = songs.map(s => { const k = AI_KNOWS[s.titulo.toLowerCase()]; return k ? { i: s.i, known: true, ...k } : { i: s.i, known: false, album: '', artist: '', year: 0 }; });
     json(route, { choices: [{ message: { content: JSON.stringify({ songs: out }) }, finish_reason: 'stop' }] });
   });
-  await ctx.route('https://itunes.apple.com/**', route => {
-    const term = new URL(route.request().url()).searchParams.get('term') || '';
+  // Apple, a través del proxy (Edge Function «itunes»); el navegador nunca habla con Apple directamente.
+  await ctx.route('https://itunes.apple.com/**', route => { directApple.push(1); route.abort('failed'); });
+  await routeItunes(ctx, SB, ({ term }) => {
     appleTerms.push(term);
     const R = [];
     if (/ROSALÍA DESPECHÁ/i.test(term)) R.push({ trackName: 'DESPECHÁ', artistName: 'ROSALÍA', collectionName: 'MOTOMAMI +', releaseDate: '2022-07-28T07:00:00Z', trackNumber: 17 });
     if (/Solista Hit/i.test(term)) R.push({ trackName: 'Hit', artistName: 'Solista', collectionName: 'Hit - Single', releaseDate: '1998-01-01T00:00:00Z', trackNumber: 1 },
       { trackName: 'Hit', artistName: 'Solista', collectionName: 'Grandes Éxitos', releaseDate: '1999-05-01T00:00:00Z', trackNumber: 3 });
-    if (new URL(route.request().url()).searchParams.get('entity') === 'album' && /ROSALÍA MOTOMAMI/i.test(term)) R.push({ collectionId: 7, collectionName: 'MOTOMAMI +', artistName: 'ROSALÍA', artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/moto/100x100bb.jpg' });
     if (/Lunares Luz de Luna/i.test(term)) R.push({ trackName: 'Luz de Luna', artistName: 'Lunares', collectionName: 'Noches', releaseDate: '2005-03-01T00:00:00Z', trackNumber: 4 });
-    json(route, { resultCount: R.length, results: R });
+    return R;
   });
   await ctx.route('https://musicbrainz.org/**', route => {
     const qy = new URL(route.request().url()).searchParams.get('query') || '';
     const recordings = /"Canción Escondida"/.test(qy) && /"Grupo Raro"/.test(qy) ? [{ title: 'Canción Escondida', score: 100, 'artist-credit': [{ name: 'Grupo Raro', artist: { name: 'Grupo Raro' } }],
       releases: [{ title: 'Lo Mejor de los 2000', date: '2008', 'release-group': { title: 'Lo Mejor de los 2000', 'primary-type': 'Album', 'secondary-types': ['Compilation'] } },
         { title: 'Rarezas', date: '2001-10-02', 'artist-credit': [{ name: 'Grupo Raro' }], 'release-group': { title: 'Rarezas', 'primary-type': 'Album' } }] }] : [];
-    json(route, { recordings });
+    // El disco MOTOMAMI + (de DESPECHÁ) y su portada, en Cover Art Archive.
+    const groups = /releasegroup:"MOTOMAMI \\\+"/.test(qy) ? [{ id: 'rg-motoplus', title: 'MOTOMAMI +', score: 100, 'artist-credit': [{ name: 'ROSALÍA', artist: { name: 'ROSALÍA' } }] }] : [];
+    json(route, { recordings, 'release-groups': groups });
   });
-  await ctx.route(/piped|kavin\.rocks|r4fo|coverartarchive/, route => route.abort('failed'));
+  await ctx.route(/piped|kavin\.rocks|r4fo/, route => route.abort('failed'));
   ff('-f', 'lavfi', '-i', 'color=c=0xd2501e:s=600x600', '-frames:v', '1', path.join(TMP, 'p.jpg'));
   const JPG = fs.readFileSync(path.join(TMP, 'p.jpg'));
-  await ctx.route('https://is1-ssl.mzstatic.com/**', route => route.fulfill({ contentType: 'image/jpeg', headers: { 'Access-Control-Allow-Origin': '*' }, body: JPG }));
+  await ctx.route('https://coverartarchive.org/**', route => route.fulfill(/rg-motoplus\/front-500$/.test(new URL(route.request().url()).pathname) ? { contentType: 'image/jpeg', headers: { 'Access-Control-Allow-Origin': '*' }, body: JPG } : { status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, body: '' }));
+  await ctx.route('https://is1-ssl.mzstatic.com/**', route => { directApple.push('carátula'); route.abort('failed'); });   // las carátulas de Apple no se usan
   const page = await ctx.newPage();
   page.on('pageerror', e => errs.push(e.message));
   const until = async (fn, arg, ms = 30000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await page.evaluate(fn, arg).catch(() => false)) return true; await page.waitForTimeout(200); } return false; };
@@ -126,7 +131,7 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
   all = await tracks();
   const by = t => all.find(x => x.title === t) || {};
   check(by('DESPECHÁ').album === 'MOTOMAMI +' && by('Canción Escondida').album === 'Rarezas' && !by('Track 05').album, '   Álbumes: DESPECHÁ → MOTOMAMI +, Canción Escondida → Rarezas (Track 05, ninguno)');
-  check(by('DESPECHÁ').cover === 'exact' && MINE.every(n => by(n).cover), `   Portadas para todas (DESPECHÁ, la de su disco: ${by('DESPECHÁ').cover}; ${by('Canción Escondida').cover}, ${by('Track 05').cover})`);
+  check(by('DESPECHÁ').cover === 'exact' && MINE.every(n => by(n).cover), `   Portadas para todas (DESPECHÁ, la de su disco en Cover Art Archive: ${by('DESPECHÁ').cover}; ${by('Canción Escondida').cover}, ${by('Track 05').cover})`);
   check(MINE.every(n => by(n).genres.join() === 'Pop Latino' && by(n).moods.join() === 'enérgica'), `   Géneros y lo que transmite en todas (${MINE.map(n => `${n}: ${by(n).genres}/${by(n).moods}`).join('; ')})`);
   const tagD = tagged.find(x => x.t === 'DESPECHÁ');
   check(tagD?.album === 'MOTOMAMI +', '3. Van en orden: al etiquetar, la IA ya recibe el álbum encontrado en el primer paso');
@@ -144,6 +149,7 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
   await page.goto(APP + '#/inicio'); await page.goto(APP + '#/ajustes/desarrollador'); await page.waitForSelector('[data-act="ai-all"]');
   check(/No falta nada por completar|sin álbum/.test(await page.innerText('.ai-all')), `5. Después: «${(await page.innerText('.ai-all')).replace(/\s+/g, ' ').slice(0, 120)}»`);
 
+  check(!directApple.length, `Ninguna consulta directa del navegador a Apple (${directApple.length})`);
   check(!errs.length, 'Sin errores de JavaScript' + (errs.length ? `: ${errs.slice(0, 3).join(' | ')}` : ''));
   await b.close();
   fs.rmSync(TMP, { recursive: true, force: true });

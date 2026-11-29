@@ -4,6 +4,8 @@
 // La IA, Apple y MusicBrainz se simulan. Necesita la app en :8765, Supabase en :8766, Oracle en :8769
 // (ver README.md) y ffmpeg/ffprobe.
 const { chromium } = require('playwright');
+const { routeItunes } = require('../itunes/mock.cjs');
+const directApple = [];
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -56,15 +58,16 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
     const out = songs.map(s => { const k = AI_KNOWS[s.titulo.toLowerCase()]; return k ? { i: s.i, known: true, ...k } : { i: s.i, known: false, album: '', artist: '', year: 0 }; });
     json(route, { choices: [{ message: { content: JSON.stringify({ songs: out }) }, finish_reason: 'stop' }] });
   });
-  await ctx.route('https://itunes.apple.com/**', route => {
-    const term = new URL(route.request().url()).searchParams.get('term') || '';
+  // Apple, a través del proxy (Edge Function «itunes»); el navegador nunca habla con Apple directamente.
+  await ctx.route('https://itunes.apple.com/**', route => { directApple.push(1); route.abort('failed'); });
+  await routeItunes(ctx, SB, ({ term }) => {
     appleTerms.push(term);
     const R = [];
     if (/ROSALÍA DESPECHÁ/i.test(term)) R.push({ trackName: 'DESPECHÁ', artistName: 'ROSALÍA', collectionName: 'MOTOMAMI +', releaseDate: '2022-07-28T07:00:00Z', trackNumber: 17 });
     if (/Solista Hit/i.test(term)) R.push({ trackName: 'Hit', artistName: 'Solista', collectionName: 'Hit - Single', releaseDate: '1998-01-01T00:00:00Z', trackNumber: 1 },
       { trackName: 'Hit', artistName: 'Solista', collectionName: 'Grandes Éxitos', releaseDate: '1999-05-01T00:00:00Z', trackNumber: 3 });
     if (/Lunares Luz de Luna/i.test(term)) R.push({ trackName: 'Luz de Luna', artistName: 'Lunares', collectionName: 'Noches', releaseDate: '2005-03-01T00:00:00Z', trackNumber: 4 });
-    json(route, { resultCount: R.length, results: R });
+    return R;
   });
   await ctx.route('https://musicbrainz.org/**', route => {
     const qy = new URL(route.request().url()).searchParams.get('query') || '';
@@ -165,6 +168,7 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
   await page.click('#sheet .menu button:has-text("Buscar álbum")');
   check(await until(async () => [...(await import('./js/store.js')).S.tracks.values()].some(t => t.title === 'DESPECHÁ' && t.album === 'MOTOMAMI +'), null, 30000), '7. Aunque la clave de IA no se pueda leer, el álbum se busca en los catálogos (antes se paraba sin buscar)');
 
+  check(!directApple.length, `Ninguna consulta directa del navegador a Apple (${directApple.length})`);
   check(!errs.length, 'Sin errores de JavaScript' + (errs.length ? `: ${errs.slice(0, 3).join(' | ')}` : ''));
   await b.close();
   fs.rmSync(TMP, { recursive: true, force: true });
