@@ -67,3 +67,15 @@ Resultado: 32 comprobaciones correctas. `complete-e2e.cjs` comprueba además que
 - Con un solo servicio todo funciona como antes.
 
 Resultado: 17 comprobaciones correctas. **No se ha probado contra servicios de IA reales.**
+
+## Catálogos que fallan y se recuperan
+
+`recovery-e2e.cjs` simula Apple, MusicBrainz y Piped fallando como cuando limitan las consultas (sin CORS, el navegador lo ve como un fallo de red). Comprueba:
+
+- MusicBrainz se reintenta con espera y contesta al tercer intento.
+- Apple descansa un minuto y después se vuelve a usar.
+- Piped descansa y después se vuelve a probar y da la portada.
+- Si MusicBrainz está caído de verdad, da un error claro tras 4 intentos.
+- El resumen dice qué catálogo falló.
+
+Resultado: 9 comprobaciones correctas. `albums-e2e.cjs` comprueba además que, con la clave de IA ilegible, el álbum se busca igualmente en los catálogos.

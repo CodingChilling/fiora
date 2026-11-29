@@ -32,6 +32,18 @@ async function get(url, opts = {}) {
   } finally { clearTimeout(timer); }
 }
 
+// --- Problemas de los catálogos ---------------------------------------------
+// Cuando un catálogo limita las consultas, muchas veces contesta sin las cabeceras que el navegador
+// necesita (CORS), y el navegador lo ve como un fallo de red. Por eso un fallo no lo apaga para
+// siempre: se deja descansar un rato (cada vez más, hasta 10 minutos) y se vuelve a probar.
+const trouble = new Map();   // catálogo → motivo del último problema (para el resumen final)
+/** Problemas de los catálogos desde la última llamada a resetTrouble(): ['Apple (…)', …]. */
+export const troubles = () => [...trouble].map(([k, why]) => `${k} (${why})`);
+export const resetTrouble = () => trouble.clear();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Pausa creciente: 1, 2, 4, 8 y como mucho 10 minutos. */
+const backoff = fails => Math.min(10, 2 ** Math.max(0, fails - 1)) * 60000;
+
 /** Texto comparable: sin tildes, mayúsculas ni signos (salvo «+» y «#», que distinguen discos como «MOTOMAMI +»). */
 export const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9+#]+/g, ' ').replace(/\s*([+#])/g, ' $1').trim();
 /** Quita añadidos habituales que no forman parte del título del disco: «(Deluxe)», «- Single», «[Remastered]». */
@@ -62,21 +74,32 @@ const q = s => `"${String(s).replace(/([+\-!(){}[\]^"~*?:\\/]|&&|\|\|)/g, '\\$1'
 let mbQueue = Promise.resolve();
 const mbSlot = () => { const p = mbQueue.then(() => new Promise(r => setTimeout(r, GAP))); mbQueue = p; return mbQueue.then(() => {}); };
 let firstMb = true;
+// Si MusicBrainz limita (503/429, o un fallo de red, que es como se ve cuando contesta sin CORS), se
+// espera y se reintenta, frenando toda la cola: 3, 6 y 12 s. Solo si sigue así se da por fallido.
+const MB_RETRIES = [3000, 6000, 12000];
+const mbPause = ms => { mbQueue = mbQueue.then(() => sleep(ms)); };
 async function mb(path) {
-  if (firstMb) firstMb = false; else await mbSlot();
-  let r;
-  try { r = await get(`${MB}/${path}`, { headers: { Accept: 'application/json' } }); }
-  catch (e) { throw new Error(e?.name === 'AbortError' ? 'MusicBrainz no responde. Inténtalo dentro de un rato' : navigator.onLine ? 'No se pudo contactar con MusicBrainz' : 'No hay conexión a internet'); }
-  if (r.status === 503 || r.status === 429) throw new Error('MusicBrainz está limitando las consultas. Inténtalo dentro de un rato');
-  return r.ok ? r.body : null;
+  for (let attempt = 0; ; attempt++) {
+    if (firstMb) firstMb = false; else await mbSlot();
+    let r, err = '';
+    try { r = await get(`${MB}/${path}`, { headers: { Accept: 'application/json' } }); }
+    catch (e) { err = e?.name === 'AbortError' ? 'MusicBrainz no responde. Inténtalo dentro de un rato' : navigator.onLine ? 'No se pudo contactar con MusicBrainz' : 'No hay conexión a internet'; }
+    if (!err && (r.status === 503 || r.status === 429)) err = 'MusicBrainz está limitando las consultas. Inténtalo dentro de un rato';
+    if (!err) { trouble.delete('MusicBrainz'); return r.ok ? r.body : null; }
+    if (attempt < MB_RETRIES.length && navigator.onLine) { mbPause(MB_RETRIES[attempt]); continue; }
+    trouble.set('MusicBrainz', /limitando/.test(err) ? 'limita las consultas' : 'no responde');
+    throw new Error(err);
+  }
 }
 
 // --- Apple ---------------------------------------------------------------
-const apple = { calls: [], off: false, pause: 0 };
+const apple = { calls: [], pause: 0, fails: 0, imgPause: 0 };
+/** Apple ha fallado: descansa un rato (1, 2, 4… hasta 10 minutos) y se sigue con los demás catálogos. */
+function appleFailed(why) { apple.fails++; apple.pause = Date.now() + backoff(apple.fails); trouble.set('Apple', why); }
 /** ¿Se puede consultar a Apple ahora mismo sin pasar de su límite? (si no, se usa MusicBrainz) */
 function appleTurn() {
   const now = Date.now();
-  if (apple.off || now < apple.pause) return false;
+  if (now < apple.pause) return false;
   apple.calls = apple.calls.filter(t => now - t < 60000);
   if (apple.calls.length >= APPLE_PER_MIN) return false;
   apple.calls.push(now);
@@ -87,9 +110,10 @@ async function itunes(params) {
   if (!appleTurn()) return undefined;                       // sin cupo: que busque MusicBrainz
   let r;
   try { r = await get(`${ITUNES}?${new URLSearchParams({ ...params, country: country(), limit: '15' })}`); }
-  catch (e) { if (e?.name !== 'AbortError' && navigator.onLine) apple.off = true; return undefined; }   // el navegador no deja leerla (CORS): solo MusicBrainz
-  if (r.status === 403 || r.status === 429) { apple.pause = Date.now() + 60000; return undefined; }
+  catch (e) { if (e?.name !== 'AbortError' && navigator.onLine) appleFailed('no responde o limita las consultas'); return undefined; }   // sin CORS: también cuando limita
+  if (r.status === 403 || r.status === 429) { appleFailed('limita las consultas'); return undefined; }
   if (!r.ok) return undefined;
+  apple.fails = 0;
   return r.body?.results || [];
 }
 const artOf = x => String(x.artworkUrl100 || '').replace(/\/\d+x\d+(bb)?\.(jpg|png|webp)$/i, `/${ART}x${ART}bb.jpg`);
@@ -99,7 +123,8 @@ const once = (key, fn) => { if (!images.has(key)) images.set(key, fn()); return 
 function appleImage(url) { return url ? once(url, () => appleImageNow(url)) : Promise.resolve(null); }
 async function appleImageNow(url) {
   let r;
-  try { r = await get(url, { as: 'blob' }); } catch (e) { if (e?.name !== 'AbortError') apple.off = true; return null; }
+  if (Date.now() < apple.imgPause) return null;
+  try { r = await get(url, { as: 'blob' }); } catch (e) { if (e?.name !== 'AbortError') { apple.imgPause = Date.now() + 5 * 60000; trouble.set('Apple', 'no deja descargar las portadas'); } return null; }
   if (!r.ok) return null;
   const blob = r.body;
   return /^image\//.test(blob.type) && blob.size > 500 ? blob : null;
@@ -159,7 +184,14 @@ async function frontCoverNow(groupId) {
 }
 
 // --- YouTube Music (Piped) -------------------------------------------------
-const piped = { list: null, bad: new Set(), off: false, imgOff: false };
+const piped = { list: null, bad: new Set(), offUntil: 0, imgOffUntil: 0, fails: 0 };
+/** ¿Está Piped en pausa? Al terminar la pausa se vuelven a probar todos los servidores. */
+function pipedResting() {
+  if (!piped.offUntil) return false;
+  if (Date.now() < piped.offUntil) return true;
+  piped.offUntil = 0; piped.list = null; piped.bad.clear(); pipedCur = null;
+  return false;
+}
 async function pipedServers() {
   if (!piped.list) {
     piped.list = (async () => {
@@ -185,7 +217,8 @@ function pipedPick(q2, filter) {
         } catch { /* no contesta o el navegador no deja leerlo */ }
         piped.bad.add(base);
       }
-      piped.off = true;
+      piped.fails++; piped.offUntil = Date.now() + backoff(piped.fails);
+      trouble.set('YouTube Music', 'ningún servidor de Piped responde');
       return null;
     })();
   }
@@ -193,9 +226,10 @@ function pipedPick(q2, filter) {
 }
 /** Busca en YouTube Music. undefined: ningún servidor ha contestado (se sigue sin Piped). */
 async function pipedSearch(q2, filter) {
-  for (let tries = 0; tries < 3 && !piped.off; tries++) {
+  for (let tries = 0; tries < 3 && !pipedResting(); tries++) {
     const was = pipedCur, cur = await pipedPick(q2, filter);
     if (!cur) return undefined;
+    piped.fails = 0;
     if (!was) return cur.first;                    // esta búsqueda fue la que eligió el servidor
     try {
       const r = await get(`${cur.base}/search?${new URLSearchParams({ q: q2, filter })}`, { wait: PIPED_WAIT });
@@ -215,10 +249,10 @@ async function square(blob) {
   catch { return false; }
 }
 function pipedImage(url) {
-  if (!url || piped.imgOff) return Promise.resolve(null);
+  if (!url || Date.now() < piped.imgOffUntil) return Promise.resolve(null);
   return once(`yt:${url}`, async () => {
     let r;
-    try { r = await get(url, { as: 'blob' }); } catch (e) { if (e?.name !== 'AbortError') piped.imgOff = true; return null; }
+    try { r = await get(url, { as: 'blob' }); } catch (e) { if (e?.name !== 'AbortError') piped.imgOffUntil = Date.now() + 5 * 60000; return null; }
     const blob = r.ok ? r.body : null;
     return blob && /^image\//.test(blob.type) && blob.size > 500 && (await square(blob)) ? blob : null;
   });

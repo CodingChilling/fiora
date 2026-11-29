@@ -1724,7 +1724,7 @@ async function tagMany(tracks, { write = true } = {}) {
  * transmite. Cada paso usa lo que dejó el anterior. Los archivos se escriben y suben una sola vez.
  */
 async function completeAll({ review = false } = {}) {
-  try { await aiOptions(); } catch (e) { return toast(e.message, 8000); }
+  try { await aiOptions(); } catch (e) { toast(`${e.message}. Se sigue sin IA: títulos, álbumes y portadas se buscan igualmente en los catálogos.`, 9000); }
   const STEPS = [
     ['Títulos', titlePending, l => findTitles(l, { write: false, review })],
     ['Álbum', albumPending, l => findAlbums(l, { write: false })],
@@ -1760,6 +1760,7 @@ async function findTitles(tracks, { write = true, review = false } = {}) {
   const note = toast('Preparando…', 0);
   let opts = null, aiProblem = '', stopped = '', viaAi = 0, unconfirmed = 0;
   try { opts = await aiOptions(); } catch (e) { aiProblem = e.message; }
+  covers.resetTrouble();
   const artistOf = t => artistsOf(t)[0] || '';
   const cleaned = new Map(tracks.map(t => [t.id, titles.clean(t.title, artistsOf(t))]));
   const official = new Map(), unanswered = new Set();
@@ -1854,6 +1855,7 @@ async function findTitles(tracks, { write = true, review = false } = {}) {
     unconfirmed && `${plural(unconfirmed, 'propuesta', 'propuestas')} de la IA sin confirmar en los catálogos (no se han puesto)`,
     unanswered.size && `${unanswered.size} sin respuesta de los catálogos: vuelve a intentarlo más tarde`,
     aiProblem && leftovers.length && `sin ayuda de la IA (${aiProblem})`,
+    covers.troubles().length && `no respondieron bien: ${covers.troubles().join(', ')}`,
     stopped && `se detuvo: ${stopped}`].filter(Boolean).join(' · ');
   (review && changes.length ? toast(msg, 9000) : note.done(msg, 9000));
   const files = changed.map(x => S.tracks.get(x.id) || x).filter(x => fileOutdated(x) && cloud.canWriteFile(x));
@@ -1980,8 +1982,10 @@ function reviewTitles(changes) {
  */
 async function findAlbums(tracks, { write = true } = {}) {
   const note = toast('Preparando…', 0);
-  let opts;
-  try { opts = await aiOptions(); } catch (e) { note.done(e.message, 8000); return []; }
+  // Los catálogos no necesitan la IA: si no se puede usar, se busca igual y la IA se salta.
+  let opts = null, aiFail = '';
+  try { opts = await aiOptions(); } catch (e) { aiFail = e.message; }
+  covers.resetTrouble();
   const changed = [], from = { apple: 0, musicbrainz: 0 }, unanswered = new Set();
   let stopped = '', aiProblem = '', viaAi = 0, unconfirmed = 0;
   const artistOf = t => artistsOf(t)[0] || '';
@@ -2029,7 +2033,7 @@ async function findAlbums(tracks, { write = true } = {}) {
     note.set(label);
     const tick = setInterval(() => { const sec = Math.round((Date.now() - t0) / 1000); if (sec >= 5) note.set(`${label} (${sec} s)`); }, 1000);
     let ids;
-    try { ids = await ai.identifyReleases(chunk, opts); }
+    try { if (!opts) throw new Error(aiFail); ids = await ai.identifyReleases(chunk, opts); }
     catch (e) { aiProblem = e.message; ids = chunk.map(() => null); }
     finally { clearInterval(tick); }
     const checks = chunk.map((t, k) => ({ t, id: ids[k] })).filter(x => x.id);
@@ -2057,8 +2061,9 @@ async function findAlbums(tracks, { write = true } = {}) {
     (from.apple || from.musicbrainz) && `de ${[from.apple && `Apple (${from.apple})`, from.musicbrainz && `MusicBrainz (${from.musicbrainz})`].filter(Boolean).join(' y ')}`,
     unanswered.size && `${unanswered.size} sin respuesta de los catálogos: vuelve a intentarlo más tarde`,
     aiProblem && `sin ayuda de la IA (${aiProblem})`,
+    covers.troubles().length && `no respondieron bien: ${covers.troubles().join(', ')}`,
     stopped && `se detuvo: ${stopped}`].filter(Boolean).join(' · ');
-  note.done(msg, 9000);
+  note.done(msg, 12000);
   const files = changed.map(x => S.tracks.get(x.id) || x).filter(x => fileOutdated(x) && cloud.canWriteFile(x));
   if (files.length && write) await writeFiles(files);
   return changed;
@@ -2076,8 +2081,10 @@ async function findAlbums(tracks, { write = true } = {}) {
  */
 async function findCovers(tracks, { write = true } = {}) {
   const note = toast('Preparando…', 0);
-  let opts;
-  try { opts = await aiOptions(); } catch (e) { note.done(e.message, 8000); return []; }
+  // Los catálogos no necesitan la IA: si no se puede usar, se busca igual y la IA se salta.
+  let opts = null, aiFail = '';
+  try { opts = await aiOptions(); } catch (e) { aiFail = e.message; }
+  covers.resetTrouble();
   const byKey = new Map(), byArtist = new Map(), copies = new Map(), misses = [], changed = [];
   const count = { exact: 0, album: 0, artist: 0, generated: 0 }, from = { apple: 0, youtube: 0, musicbrainz: 0 };
   let stopped = '', notUploaded = 0;
@@ -2152,7 +2159,7 @@ async function findCovers(tracks, { write = true } = {}) {
     let ids;
     // Si la IA falla o no contesta, se sigue sin ella: se busca con lo que trae el archivo y, si
     // no aparece, con el resto de la cadena (álbum, artista, generada).
-    try { ids = await ai.identifyReleases(chunk, opts); }
+    try { if (!opts) throw new Error(aiFail); ids = await ai.identifyReleases(chunk, opts); }
     catch (e) { aiProblem = e.message; ids = chunk.map(() => null); }
     finally { clearInterval(tick); }
     const jobs = new Map();          // disco → canciones que lo comparten y cómo buscarlo
@@ -2219,8 +2226,9 @@ async function findCovers(tracks, { write = true } = {}) {
     (from.apple || from.youtube || from.musicbrainz) && `imágenes de ${[from.apple && `Apple (${from.apple})`, from.youtube && `YouTube Music (${from.youtube})`, from.musicbrainz && `MusicBrainz (${from.musicbrainz})`].filter(Boolean).join(', ')}`,
     notUploaded && `${notUploaded} no se pudieron subir a la nube`,
     aiProblem && `sin ayuda de la IA para algunas (${aiProblem})`,
+    covers.troubles().length && `no respondieron bien: ${covers.troubles().join(', ')}`,
     stopped && `se detuvo: ${stopped}${left ? ` (${left} sin portada todavía; vuelve a intentarlo más tarde)` : ''}`].filter(Boolean).join(' · ');
-  note.done(msg, 9000);
+  note.done(msg, 12000);
   // Se escriben en los archivos (con los demás metadatos editados) y se suben a la nube.
   const files = changed.map(x => S.tracks.get(x.id) || x).filter(x => fileOutdated(x) && cloud.canWriteFile(x));
   if (files.length && write) await writeFiles(files);

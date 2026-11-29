@@ -150,6 +150,21 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
   check(!(await page.$$eval('#sheet .menu button span', l => l.map(x => x.textContent))).includes('Buscar álbum'), '   Las que ya tienen álbum no lo ofrecen');
   await page.keyboard.press('Escape');
 
+  // --- con la clave de IA ilegible (p. ej. guardada en otro navegador), los catálogos se consultan igual
+  await page.evaluate(async () => {
+    const st = await import('./js/store.js');
+    st.S.settings.ai.keys.custom = { iv: 'AAAAAAAAAAAAAAAA', data: 'AAAAAAAAAAAAAAAAAAAAAAAA' };
+    await st.saveKV('settings', false);
+    const t = [...st.S.tracks.values()].find(x => x.title === 'DESPECHÁ');
+    await st.setEdit(t, { album: '', albumTried: false });
+    document.querySelector('#toasts').innerHTML = '';
+  });
+  await page.goto(APP + '#/inicio'); await page.goto(APP + '#/biblioteca/canciones'); await page.waitForSelector('#lib-list .row');
+  await page.fill('#lib-q', 'DESPECHÁ'); await page.waitForTimeout(400);
+  await page.click('#lib-list .row [data-act="more"]'); await page.waitForSelector('#sheet .menu');
+  await page.click('#sheet .menu button:has-text("Buscar álbum")');
+  check(await until(async () => [...(await import('./js/store.js')).S.tracks.values()].some(t => t.title === 'DESPECHÁ' && t.album === 'MOTOMAMI +'), null, 30000), '7. Aunque la clave de IA no se pueda leer, el álbum se busca en los catálogos (antes se paraba sin buscar)');
+
   check(!errs.length, 'Sin errores de JavaScript' + (errs.length ? `: ${errs.slice(0, 3).join(' | ')}` : ''));
   await b.close();
   fs.rmSync(TMP, { recursive: true, force: true });
