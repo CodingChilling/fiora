@@ -232,7 +232,7 @@ function need(cfg) {
  * `cfg.wait` ms, al siguiente. El último espera hasta el tiempo máximo normal. Devuelve el JSON.
  * `cfg.onSwitch(de, a, motivo)` avisa de cada cambio.
  */
-async function ask(cfg, user, task) {
+async function ask(cfg, user, task, validate) {
   const ready = chainOf(cfg).filter(c => !missing(c)), now = Date.now();
   const list = [...ready.filter(c => !(down.get(idOf(c)) > now)), ...ready.filter(c => down.get(idOf(c)) > now)];
   let lastErr;
@@ -240,6 +240,7 @@ async function ask(cfg, user, task) {
     const c = list[k], last = k === list.length - 1;
     try {
       const out = parseJson(await askOne({ ...c, ms: last ? timeoutMs : Math.min(cfg.wait || timeoutMs, timeoutMs) }, user, task));
+      if (validate && !validate(out)) throw new Error('La respuesta de la IA no incluye todos los títulos solicitados');
       down.delete(idOf(c));
       return out;
     } catch (e) {
@@ -343,13 +344,12 @@ export async function tagTracks(tracks, cfg) {
 export async function identifyTitles(tracks, cfg) {
   need(cfg);
   const songs = tracks.map((t, i) => ({ i, titulo: t.title, artistas: t.artists || [t.artist], album: t.album || '', pista: t.trackNo || null, anio: t.year || null }));
-  const parsed = await ask(cfg, JSON.stringify({ canciones: songs }), TITLES);
+  const parsed = await ask(cfg, JSON.stringify({ canciones: songs }), TITLES, out =>
+    Array.isArray(out?.songs) && out.songs.length === songs.length && new Set(out.songs.map(s => s?.i)).size === songs.length &&
+    out.songs.every(s => s && Number.isInteger(s.i) && s.i >= 0 && s.i < songs.length && typeof s.known === 'boolean' &&
+      (!s.known || (typeof s.title === 'string' && s.title.trim() && typeof s.artist === 'string'))));
   const out = tracks.map(() => null);
-  for (const s of parsed.songs || []) {
-    if (!Number.isInteger(s.i) || s.i < 0 || s.i >= tracks.length || !s.known) continue;
-    const title = String(s.title || '').trim(), artist = String(s.artist || '').trim();
-    if (title) out[s.i] = { title, artist };
-  }
+  for (const s of parsed.songs) if (s.known) out[s.i] = { title: s.title.trim(), artist: s.artist.trim() };
   return out;
 }
 

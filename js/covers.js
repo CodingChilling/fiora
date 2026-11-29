@@ -58,7 +58,8 @@ const core = s => norm(String(s || '').replace(/\s*[([][^)\]]*(deluxe|remaster|e
 /** Clave de un disco para agrupar canciones: «YHLQMDLG (Deluxe)» y «YHLQMDLG» son el mismo. */
 export const discKey = (album, artist) => `${core(album)}|${norm(artist)}`;
 /** Títulos que no dicen nada de la canción («Track 01», «Pista 3», «Sin título»…): no sirven para buscar. */
-export const junkTitle = t => !norm(t) || /^(track|pista|audio|cancion|song|untitled|sin titulo|unknown|desconocid[ao])( ?\d+)?$/.test(norm(t));
+const placeholderTitle = /^(track|pista|audio|cancion|song|untitled|sin titulo|unknown|desconocid[ao])( ?\d+)?$/;
+export const junkTitle = t => !norm(t) || placeholderTitle.test(norm(t));
 /** ¿Los datos del archivo bastan para buscar directamente, sin la IA? */
 export const searchable = (title, artist) => !junkTitle(title) && !unknownArtist(artist);
 
@@ -150,7 +151,7 @@ async function itunesNow(q, key) {
   const ac = new AbortController(), timer = setTimeout(() => ac.abort(), WAIT);
   let r;
   try { r = await account.authFetch(`${ITUNES_FN}?${new URLSearchParams(q)}`, { signal: ac.signal }); }
-  catch (e) { if (!e?.aborted) appleFailed(navigator.onLine ? 'el proxy de Apple no responde' : 'sin conexión'); return undefined; }
+  catch { appleFailed(navigator.onLine ? 'el proxy de Apple no responde' : 'sin conexión'); return undefined; }
   finally { clearTimeout(timer); }
   const retry = +r.headers.get('Retry-After') || 0;
   if (r.status === 404) { apple.off = 'el proxy de Apple no está instalado en el proyecto de Supabase'; trouble.set('Apple', apple.off); return undefined; }
@@ -345,7 +346,8 @@ export async function find(queries) {
 }
 
 /** Nombre de artista que no sirve para buscar («Artista desconocido», vacío…). */
-export const unknownArtist = a => !norm(a) || /^(artista desconocido|unknown artist|desconocido|various artists|varios artistas|va)$/.test(norm(a));
+const placeholderArtist = /^(artista desconocido|unknown artist|desconocido|various artists|varios artistas|va)$/;
+export const unknownArtist = a => !norm(a) || placeholderArtist.test(norm(a));
 
 /**
  * Portada de otro disco del mismo artista (en YouTube Music o MusicBrainz), cuando la del disco de la canción no
@@ -441,13 +443,33 @@ export async function albumOf({ title, artist, album = '' }) {
 
 // --- título oficial ------------------------------------------------------
 const plainQuotes = s => String(s || '').replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"');
-// Para comparar: «ft.» y «featuring» como «feat», y sin apóstrofos («Don't» y «dont» son lo mismo).
-const featKey = s => norm(String(s || '').replace(/\b(?:ft|featuring)\b\.?/gi, 'feat').replace(/['‘’ʼ`´]/g, ''));
-const unbracket = s => lessFeat(s).replace(/\s*[([][^)\]]*[)\]]/g, '').replace(/\s+[-–—]\s+[^-–—]*(remaster|version|versión|mono|stereo|edit|mix)[^-–—]*$/i, '').trim();
+// Conserva los alfabetos no latinos y sus marcas. En texto latino se igualan las tildes y los apóstrofos.
+const catalogKey = s => String(s || '').normalize('NFD').toLowerCase().replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
+  .replace(/['‘’ʼ`´]/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{M}\p{N}+#]+/gu, ' ').replace(/\s*([+#])/g, ' $1').trim().normalize('NFC');
+export const titleKey = s => catalogKey(String(s || '').replace(/\b(?:ft|featuring)\b\.?/gi, 'feat'));
+export const titleArtistUnknown = a => { const key = catalogKey(a); return !key || placeholderArtist.test(key); };
+export const titleSearchable = (t, a) => { const key = titleKey(t); return !!key && !placeholderTitle.test(key) && !titleArtistUnknown(a); };
+export function sameTitleArtist(credit, artist, artists = []) {
+  const want = catalogKey(artist);
+  if (!want) return false;
+  const group = artists.map(catalogKey).filter(Boolean);
+  const matches = name => {
+    const key = catalogKey(name);
+    if (key === want) return true;
+    if (group.length < 2) return false;
+    return [' ', ' and ', ' y ', ' x ', ' feat ', ' ft ', ' featuring ', ' con ', ' with ', ' + '].some(separator => key === group.join(separator));
+  };
+  return (credit || []).some(c => [c.name, c.artist?.name].some(matches));
+}
+const withoutRemaster = s => s.replace(/\s*(?:\((?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?\)|\[(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?\]|\s+[-–—]\s+(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?)$/i, '').trim();
 /** De lo que da un catálogo, la forma que coincide con `want` (mismo texto salvo tildes, mayúsculas y signos). */
-function respell(found, want) {
-  for (const c of [found, lessFeat(found), unbracket(found)].map(plainQuotes)) if (c && featKey(c) === featKey(want)) return c;
-  return '';
+function respell(found, want, confirm) {
+  const title = plainQuotes(found);
+  const key = titleKey(want);
+  if (title && titleKey(title) === key) return title;
+  if (confirm) return '';
+  const base = withoutRemaster(title);
+  return base && titleKey(base) === key ? base : '';
 }
 /**
  * Título oficial de una canción según Apple (iTunes) y, si no, MusicBrainz: {title, from}.
@@ -455,37 +477,36 @@ function respell(found, want) {
  *   «dont start now» → «Don't Start Now»). Nunca cambia el contenido.
  * - Con `confirm` (lo que propone la IA): el catálogo tiene que tener esa canción de ese artista y, si se
  *   conocen, en ese álbum y con ese número de pista. Si no, no se acepta.
- * null si ningún catálogo la tiene así; undefined si no contestó ninguno.
+ * null si no se encontró; undefined si falta la respuesta de un catálogo disponible.
  */
-export async function titleOf({ title, artist, album = '', trackNo = 0, confirm = false }) {
-  if (!searchable(title, artist)) return null;
-  const okAlbum = name => !album || sameTitle(releaseName(name), album) || sameTitle(releaseName(name), title);
-  const pick = (found, alb, no) => {
-    if (confirm && (!okAlbum(alb) || (trackNo && no && trackNo !== no))) return '';
-    return respell(found, title) || (confirm && featKey(unbracket(found)) === featKey(unbracket(title)) ? plainQuotes(unbracket(found)) : '');
+export async function titleOf({ title, artist, artists = [], album = '', trackNo = 0, confirm = false }) {
+  if (!titleSearchable(title, artist)) return null;
+  const albumKeys = name => {
+    const release = releaseName(name);
+    return [catalogKey(release), catalogKey(withoutRemaster(release).replace(/\s*(?:\(deluxe(?: edition)?\)|\[deluxe(?: edition)?\])$/i, ''))];
   };
-  let answered = false;
+  const expectedAlbum = albumKeys(album).filter(Boolean);
+  const okAlbum = (...names) => !album || names.some(n => albumKeys(n).some(k => expectedAlbum.includes(k)));
+  const sameNumber = no => Number(no) === Number(trackNo);
+  const hasTrack = rel => rel.media?.some(m => m.track?.some(t => sameNumber(t.number) || (!t.number && sameNumber(t.position))));
   const res = await itunes({ term: `${artist} ${lessFeat(title)}`, entity: 'song' });
-  if (res !== undefined) {
-    answered = true;
-    for (const x of res) {
-      if (!sameArtist([{ name: x.artistName }], artist)) continue;
-      const t = pick(x.trackName, x.collectionName, x.trackNumber);
-      if (t) return { title: t, from: 'apple' };
-    }
+  for (const x of res || []) {
+    if (!sameTitleArtist([{ name: x.artistName }], artist, artists)) continue;
+    if (confirm && (!okAlbum(x.collectionName) || (trackNo && !sameNumber(x.trackNumber)))) continue;
+    const t = respell(x.trackName, title, confirm);
+    if (t) return { title: t, from: 'apple' };
   }
   let d;
-  try { d = await mb(`recording/?query=${encodeURIComponent(`recording:${q(lessFeat(title))} AND artist:${q(artist)}`)}&fmt=json&limit=8`); answered = true; }
-  catch { /* MusicBrainz no contesta */ }
-  for (const rec of d?.recordings || []) {
-    if ((rec.score ?? 100) < MIN_SCORE || !sameArtist(rec['artist-credit'], artist)) continue;
-    const rels = rec.releases?.length ? rec.releases : [{}];
-    for (const rel of rels) {
-      const t = pick(rec.title, rel['release-group']?.title || rel.title || (album ? '' : title), 0);
-      if (t) return { title: t, from: 'musicbrainz' };
-    }
+  try { d = await mb(`recording/?query=${encodeURIComponent(`recording:${q(lessFeat(title))} AND artist:${q(artist)}`)}&fmt=json&limit=8`); }
+  catch { return undefined; }
+  if (!Array.isArray(d?.recordings)) { trouble.set('MusicBrainz', 'respuesta no válida o servicio no disponible'); return undefined; }
+  for (const rec of d.recordings) {
+    if ((rec.score ?? 100) < MIN_SCORE || !sameTitleArtist(rec['artist-credit'], artist, artists)) continue;
+    if (confirm && (album || trackNo) && !rec.releases?.some(rel => okAlbum(rel.title, rel['release-group']?.title) && (!trackNo || hasTrack(rel)))) continue;
+    const t = respell(rec.title, title, confirm);
+    if (t) return { title: t, from: 'musicbrainz' };
   }
-  return answered ? null : undefined;
+  return res === undefined && account.user() && !apple.off ? undefined : null;
 }
 
 // Consultas a MusicBrainz en la misma cola (una por segundo), para el perfil de artistas y canciones.

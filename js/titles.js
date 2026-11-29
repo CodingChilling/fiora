@@ -11,6 +11,7 @@ const NOISE = String.raw`(?:official\s+)?(?:music\s+|lyrics?\s+)?(?:video|v[ií]
 const NOISES = String.raw`(?:${NOISE})(?:\s*[-/|,+&]?\s*(?:${NOISE}))*`;
 const IN_BRACKETS = new RegExp(String.raw`\s*[([{]\s*${NOISES}\s*[)\]}]`, 'gi');
 const AFTER_DASH = new RegExp(String.raw`\s+[-–—|]\s+${NOISES}\s*$`, 'i');
+const OFFICIAL_SUFFIX = /\s+(?:official\s+(?:music\s+)?(?:video|audio|visuali[sz]er)|(?:v[ií]deo|audio|videoclip)\s+oficial)\s*$/i;
 const TRAILING = /\s+(?:hd|hq|4k|1080p|720p|\d{3}\s*kbps)\s*$/i;
 const URL_BRACKETS = /\s*[([{][^)\]}]*(?:https?:\/\/|www\.|\.(?:com|net|org|info|ru|me|io|co|es|mx|cc|to|tv|biz|xyz)\b)[^)\]}]*[)\]}]/gi;
 const URL_BARE = /\s*(?:[-–—|]\s*)?(?:https?:\/\/|www\.)\S+/gi;
@@ -36,20 +37,18 @@ function isArtist(text, artists) {
  */
 export function clean(title, artists = []) {
   const orig = String(title || '');
-  let s = orig.replace(EXT, '');
-  if (s.includes('_')) s = s.replace(/_+/g, ' ');
-  s = s.replace(URL_BRACKETS, '').replace(URL_BARE, '');
+  let s = orig.trim().replace(EXT, '').replace(URL_BRACKETS, '').replace(URL_BARE, '');
   for (let i = 0; i < 3; i++) {
     const before = s;
-    s = s.replace(IN_BRACKETS, '').replace(AFTER_DASH, '').replace(TRAILING, '');
+    const n = TRACK_NO.exec(s);
+    if (n && !/^\d/.test(s.slice(n[0].length))) s = s.slice(n[0].length);
+    s = s.replace(/_+/g, ' ').replace(IN_BRACKETS, '').replace(AFTER_DASH, '').replace(OFFICIAL_SUFFIX, '').replace(TRAILING, '');
+    const first = DASH.exec(s);
+    if (first && isArtist(s.slice(0, first.index), artists)) s = s.slice(first.index + first[0].length);
+    const last = [...s.matchAll(/\s+[-–—]\s+/g)].pop();
+    if (last && isArtist(s.slice(last.index + last[0].length), artists)) s = s.slice(0, last.index);
     if (s === before) break;
   }
-  const n = TRACK_NO.exec(s);
-  if (n && !/^\d/.test(s.slice(n[0].length))) s = s.slice(n[0].length);
-  // El artista repetido delante («Artista - Título») o detrás («Título - Artista»).
-  const parts = s.split(DASH);
-  if (parts.length >= 2 && isArtist(parts[0], artists)) s = parts.slice(1).join(' - ');
-  else if (parts.length === 2 && isArtist(parts[1], artists)) s = parts[0];
   s = s.replace(/[([{]\s*[)\]}]/g, '').replace(/\s{2,}/g, ' ').replace(/^[\s\-–—|:·.,]+|[\s\-–—|:·,]+$/g, '').trim();
   return s && /[\p{L}\p{N}]/u.test(s) ? s : orig.trim();
 }

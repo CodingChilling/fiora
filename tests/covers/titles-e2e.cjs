@@ -52,6 +52,7 @@ const AI_KNOWS = { 'track 03': { title: 'Luz de Luna', artist: 'Lunares' }, 'tra
   for (const [name, buf] of Object.entries(FILES)) await fetch(OWNER_PAR + encodeURIComponent(name), { method: 'PUT', body: buf });
   const b = await chromium.launch();
   const errs = [], aiSongs = [];
+  let incompleteAi = false;
   const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } });
   await ctx.route(SB + '/**', async route => { try { await route.fulfill({ response: await route.fetch({ url: route.request().url().replace(SB, API) }) }); } catch { await route.abort('failed').catch(() => {}); } });
   const json = (route, body) => route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(body) });
@@ -60,7 +61,7 @@ const AI_KNOWS = { 'track 03': { title: 'Luz de Luna', artist: 'Lunares' }, 'tra
     const songs = JSON.parse(body.messages.find(m => m.role === 'user').content).canciones;
     aiSongs.push(...songs.map(s => s.titulo));
     const out = songs.map(s => { const k = AI_KNOWS[s.titulo.toLowerCase()]; return k ? { i: s.i, known: true, ...k } : { i: s.i, known: false, title: '', artist: '' }; });
-    json(route, { choices: [{ message: { content: JSON.stringify({ songs: out }) }, finish_reason: 'stop' }] });
+    json(route, { choices: [{ message: { content: JSON.stringify(incompleteAi ? { songs: [] } : { songs: out }) }, finish_reason: 'stop' }] });
   });
   // Apple, a través del proxy (Edge Function «itunes»); el navegador nunca habla con Apple directamente.
   await ctx.route('https://itunes.apple.com/**', route => { directApple.push(1); route.abort('failed'); });
@@ -156,21 +157,27 @@ const AI_KNOWS = { 'track 03': { title: 'Luz de Luna', artist: 'Lunares' }, 'tra
   check(tg.title === 'SAOKO' && tg.artist === 'Rosalía', `5. El título se escribe en el archivo y se sube a la nube (${tg.title})`);
   await page.goto(APP + '#/inicio'); await page.goto(APP + '#/ajustes/desarrollador'); await page.waitForSelector('[data-act="ai-titles"]');
   check(/Todos los títulos están revisados/.test(await page.innerText('[data-act="ai-titles"]')), '   Después: «Todos los títulos están revisados»');
+  await page.click('[data-act="ai-titles"][data-reviewed]');
+  check(/9 canciones/.test(await page.innerText('#sheet')), '   Se pueden volver a revisar los títulos ya marcados');
+  await page.click('#sheet [data-x]');
 
-  // --- aplicar directamente
+  // --- aplicar directamente sin haber configurado ningún servicio de IA
   aiSongs.length = 0;
   await page.evaluate(async () => {
     const st = await import('./js/store.js');
+    delete st.S.settings.ai;
+    await st.saveKV('settings', false);
     const t = [...st.S.tracks.values()].find(x => x.title === 'Hey Jude');
-    await st.setEdit(t, { title: 'The Beatles - hey jude (Official Audio)', titleChecked: false });
+    await st.setEdit(t, { title: 'The Beatles - 17 - hey jude (Official Audio)', titleChecked: false });
   });
-  await allSaved();
   await page.goto(APP + '#/inicio'); await page.goto(APP + '#/ajustes/desarrollador'); await page.waitForSelector('[data-act="ai-titles"]');
+  check(!(await page.$('[data-act="ai-all"]')), '   Sin IA, Corregir títulos sigue disponible');
   await page.click('[data-act="ai-titles"]'); await page.waitForSelector('#sheet[open] [data-choice]');
   await page.click('#sheet [data-choice="direct"]');
-  check(await until(async () => [...(await import('./js/store.js')).S.tracks.values()].some(t => t.title === 'Hey Jude' && t.titleChecked), null, 30000), '6. Aplicar directamente: «The Beatles - hey jude (Official Audio)» → «Hey Jude» (sin el «Remastered» del catálogo)');
+  check(await until(async () => [...(await import('./js/store.js')).S.tracks.values()].some(t => t.title === 'Hey Jude' && t.titleChecked), null, 30000), '6. Aplicar directamente: «The Beatles - 17 - hey jude (Official Audio)» → «Hey Jude» (sin el «Remastered» del catálogo)');
   check(!(await page.$('#sheet[open] .tfix-dlg')) && !aiSongs.length, '   Sin revisión y sin pasar por la IA');
-  await allSaved();
+  check(await allSaved(), '   Se guardaron los cambios de títulos y no quedan escrituras pendientes');
+
   check((await tagsOf('h.mp3')).title === 'Hey Jude', '   También en el archivo de la nube');
 
   // --- menú ⋯ de una canción, en el móvil
@@ -190,7 +197,22 @@ const AI_KNOWS = { 'track 03': { title: 'Luz de Luna', artist: 'Lunares' }, 'tra
   await page.click('#lib-list .row [data-act="more"]'); await page.waitForSelector('#sheet .menu');
   await page.click('#sheet .menu button:has-text("Corregir título")');
   check(await until(() => /El título ya estaba bien/.test(document.querySelector('#toasts').innerText), null, 20000), '   Si ya está bien, lo dice y no cambia nada');
-  await allSaved();
+  check(await allSaved(), '   Revisar un título sin cambiarlo no deja escrituras pendientes');
+
+  // --- una respuesta incompleta se puede reintentar en bloque
+  incompleteAi = true;
+  await page.evaluate(async ai => {
+    const st = await import('./js/store.js');
+    st.S.settings.ai = { provider: 'custom', url: ai, keys: {}, models: { custom: 'modelo-de-prueba' }, lists: {} };
+    await st.saveKV('settings', false);
+    const t = [...st.S.tracks.values()].find(x => x.title === 'Track 07');
+    await st.setEdit(t, { titleChecked: false });
+  }, AI);
+  await page.goto(APP + '#/ajustes/desarrollador');
+  await page.click('[data-act="ai-titles"]:not([data-reviewed])');
+  await page.click('#sheet [data-choice="direct"]');
+  check(await until(() => /sin respuesta de la IA/.test(document.querySelector('#toasts').innerText)), '8. Una respuesta incompleta de la IA se muestra como fallo');
+  check((await tracks()).some(t => t.title === 'Track 07' && !t.checked), '   El título queda pendiente para reintentar');
 
   check(!directApple.length, `Ninguna consulta directa del navegador a Apple (${directApple.length})`);
   check(!errs.length, 'Sin errores de JavaScript' + (errs.length ? `: ${errs.slice(0, 3).join(' | ')}` : ''));

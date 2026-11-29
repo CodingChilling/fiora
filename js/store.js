@@ -117,9 +117,17 @@ export async function setEdit(t, fields) {
 export async function setEdits(pairs) {
   if (!pairs.length) return;
   const at = Date.now();
-  for (const [t, fields] of pairs) S.edits[t.id] = { at, f: { ...(S.edits[t.id]?.f || {}), ...fields } };
+  for (const [t, fields] of pairs) {
+    const before = S.edits[t.id];
+    const next = { at, f: { ...before?.f, ...fields } };
+    if (before?.fileSig === fileSig(next)) next.fileSig = before.fileSig;
+    S.edits[t.id] = next;
+  }
   await saveKV('edits');
-  for (const [t] of pairs) { if (S.tracks.has(t.id)) await saveTrack(t); else applyEdit(t); }
+  for (const [t] of pairs) {
+    const current = S.tracks.get(t.id);
+    if (current) await saveTrack(current); else applyEdit(t);
+  }
 }
 
 export async function saveTrack(t) {
