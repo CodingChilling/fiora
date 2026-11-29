@@ -1,7 +1,7 @@
 // Catálogos que fallan y se recuperan (portadas, álbumes y títulos). Cuando Apple, MusicBrainz o los
 // servidores de Piped limitan las consultas, a menudo contestan sin las cabeceras CORS y el navegador lo
 // ve como un fallo de red. Antes eso apagaba Apple y YouTube Music hasta recargar la app; ahora descansan
-// un rato y se vuelven a probar, y MusicBrainz se reintenta con espera. Todo simulado.
+// un rato y se vuelven a probar, y MusicBrainz se reintenta con espera y se va más despacio. Todo simulado.
 // Necesita la app en :8765 y ffmpeg.
 const { chromium } = require('playwright');
 const fs = require('fs');

@@ -72,11 +72,14 @@ const q = s => `"${String(s).replace(/([+\-!(){}[\]^"~*?:\\/]|&&|\|\|)/g, '\\$1'
 
 // Las consultas a MusicBrainz pasan de una en una por esta cola (aunque se busquen varios discos a la vez).
 let mbQueue = Promise.resolve();
-const mbSlot = () => { const p = mbQueue.then(() => new Promise(r => setTimeout(r, GAP))); mbQueue = p; return mbQueue.then(() => {}); };
+// El ritmo se frena solo si MusicBrainz limita (hasta una consulta cada 4 s) y se recupera poco a poco.
+let mbGap = GAP, mbOk = 0;
+const mbSlot = () => { const p = mbQueue.then(() => new Promise(r => setTimeout(r, mbGap))); mbQueue = p; return mbQueue.then(() => {}); };
 let firstMb = true;
 // Si MusicBrainz limita (503/429, o un fallo de red, que es como se ve cuando contesta sin CORS), se
-// espera y se reintenta, frenando toda la cola: 3, 6 y 12 s. Solo si sigue así se da por fallido.
-const MB_RETRIES = [3000, 6000, 12000];
+// espera y se reintenta, frenando toda la cola: 5, 15 y 30 s, y desde entonces se va más despacio.
+// Solo si sigue así se da por fallido.
+const MB_RETRIES = [5000, 15000, 30000];
 const mbPause = ms => { mbQueue = mbQueue.then(() => sleep(ms)); };
 async function mb(path) {
   for (let attempt = 0; ; attempt++) {
@@ -85,7 +88,12 @@ async function mb(path) {
     try { r = await get(`${MB}/${path}`, { headers: { Accept: 'application/json' } }); }
     catch (e) { err = e?.name === 'AbortError' ? 'MusicBrainz no responde. Inténtalo dentro de un rato' : navigator.onLine ? 'No se pudo contactar con MusicBrainz' : 'No hay conexión a internet'; }
     if (!err && (r.status === 503 || r.status === 429)) err = 'MusicBrainz está limitando las consultas. Inténtalo dentro de un rato';
-    if (!err) { trouble.delete('MusicBrainz'); return r.ok ? r.body : null; }
+    if (!err) {
+      trouble.delete('MusicBrainz');
+      if (mbGap > GAP && ++mbOk >= 30) { mbGap = Math.max(GAP, Math.round(mbGap * 0.75)); mbOk = 0; }
+      return r.ok ? r.body : null;
+    }
+    mbGap = Math.min(mbGap * 2, 4000); mbOk = 0;
     if (attempt < MB_RETRIES.length && navigator.onLine) { mbPause(MB_RETRIES[attempt]); continue; }
     trouble.set('MusicBrainz', /limitando/.test(err) ? 'limita las consultas' : 'no responde');
     throw new Error(err);
