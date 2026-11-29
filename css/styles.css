@@ -449,6 +449,19 @@ table.data td:last-child { text-align: right; color: var(--muted); white-space: 
 .lib-h { margin: 18px 0 12px; }
 .lib-sub { margin: 18px 0 8px; font-size: 12.5px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
 .dlg.filters { max-height: 82vh; overflow: hidden auto; gap: 6px; }
+/* Revisión de títulos: antes → después */
+.dlg.tfix-dlg { max-height: 86vh; gap: 10px; }
+.dlg .tfix-all { justify-content: flex-start; gap: 6px; }
+.tfix-list { overflow: hidden auto; max-height: 52vh; display: flex; flex-direction: column; gap: 2px; margin: 0 -6px; padding: 0 6px; overscroll-behavior: contain; }
+.tfix { display: flex; align-items: flex-start; gap: 12px; padding: 10px 8px; border-radius: 12px; cursor: pointer; }
+.tfix:hover { background: var(--hover, rgba(127,127,127,.08)); }
+.tfix input { margin-top: 3px; width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+.tfix-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tfix-t s { color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
+.tfix-t b { font-weight: 600; overflow-wrap: anywhere; }
+.tfix-t small { color: var(--muted); font-size: 12px; }
+.tfix:has(input:not(:checked)) .tfix-t b { color: var(--muted); font-weight: 500; text-decoration: line-through; }
+.tfix:has(input:not(:checked)) .tfix-t s { text-decoration: none; color: var(--text, inherit); }
 .filters h4 { margin: 12px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 
 /* Secciones por letra o fecha, e índice lateral */

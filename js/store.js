@@ -113,6 +113,15 @@ export async function setEdit(t, fields) {
   if (S.tracks.has(t.id)) await saveTrack(t); else applyEdit(t);
 }
 
+/** Lo mismo que setEdit para muchas canciones a la vez: [[pista, campos], …], guardando una sola vez. */
+export async function setEdits(pairs) {
+  if (!pairs.length) return;
+  const at = Date.now();
+  for (const [t, fields] of pairs) S.edits[t.id] = { at, f: { ...(S.edits[t.id]?.f || {}), ...fields } };
+  await saveKV('edits');
+  for (const [t] of pairs) { if (S.tracks.has(t.id)) await saveTrack(t); else applyEdit(t); }
+}
+
 export async function saveTrack(t) {
   applyEdit(t);
   if (!t.genres) t.genres = splitGenres(t.genre);

@@ -1,4 +1,4 @@
-// «Completarlo todo con IA» (modo desarrollador): álbum, después portada y al final géneros y lo que
+// «Completarlo todo con IA» (modo desarrollador): títulos, álbum, después portada y al final géneros y lo que
 // transmite, cada paso con lo que dejó el anterior, y los archivos se escriben y suben una sola vez.
 // La IA, Apple y MusicBrainz se simulan. Necesita la app en :8765, Supabase en :8766, Oracle en :8769
 // (ver README.md) y ffmpeg/ffprobe.
@@ -41,7 +41,7 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
   for (const x of pre) await fetch(OWNER_PAR + x.name.split('/').map(encodeURIComponent).join('/'), { method: 'PUT', body: new Uint8Array(0) });
   for (const [name, buf] of Object.entries(FILES)) await fetch(OWNER_PAR + name.split('/').map(encodeURIComponent).join('/'), { method: 'PUT', body: buf });
   const b = await chromium.launch();
-  const errs = [], aiSongs = [], appleTerms = [], tagged = [];
+  const errs = [], aiSongs = [], appleTerms = [], tagged = [], titled = [];
   const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } });
   await ctx.route(SB + '/**', async route => { try { await route.fulfill({ response: await route.fetch({ url: route.request().url().replace(SB, API) }) }); } catch { await route.abort('failed').catch(() => {}); } });
   const json = (route, body) => route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(body) });
@@ -51,6 +51,10 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
     if (payload.generos_ya_usados) {   // etiquetado de géneros y lo que transmite
       tagged.push(...songs.map(s => ({ t: s.titulo, album: s.album })));
       return json(route, { choices: [{ message: { content: JSON.stringify({ songs: songs.map(s => ({ i: s.i, genres: ['Pop Latino'], moods: ['enérgica'] })) }) }, finish_reason: 'stop' }] });
+    }
+    if (songs.some(s => 'pista' in s)) {   // títulos: no reconoce ninguno
+      titled.push(...songs.map(s => s.titulo));
+      return json(route, { choices: [{ message: { content: JSON.stringify({ songs: songs.map(s => ({ i: s.i, known: false, title: '', artist: '' })) }) }, finish_reason: 'stop' }] });
     }
     aiSongs.push(...songs.map(s => s.titulo));
     const out = songs.map(s => { const k = AI_KNOWS[s.titulo.toLowerCase()]; return k ? { i: s.i, known: true, ...k } : { i: s.i, known: false, album: '', artist: '', year: 0 }; });
@@ -114,9 +118,10 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
   check(/Completarlo todo con IA/.test(box) && /3 sin álbum/.test(box) && /sin portada/.test(box) && /sin etiquetar/.test(box), `1. Un solo botón «Completarlo todo con IA» con lo que falta: ${box.replace(/\s+/g, ' ').slice(0, 160)}`);
   check(!!(await page.$('[data-act="ai-albums"]')) && !!(await page.$('[data-act="ai-covers"]')) && !!(await page.$('[data-act="ai-tag-all"]')), '   Los tres botones por separado siguen ahí');
   await page.click('[data-act="ai-all"]'); await page.waitForSelector('#sheet[open]');
-  check(/tres pasos/.test(await page.innerText('#sheet')), '   El aviso explica los tres pasos');
+  check(/cuatro pasos/.test(await page.innerText('#sheet')) && /títulos de 3 canciones/.test(await page.innerText('#sheet')), '   El aviso explica los cuatro pasos (primero, los títulos)');
+  check(!!(await page.$('#sheet[open] [data-choice="review"]')) && !!(await page.$('#sheet[open] [data-choice="direct"]')), '   Se puede elegir revisar los títulos o completar sin revisar');
   const logBefore = (await (await fetch(ORACLE + '/__log')).json()).log.length;
-  await page.click('#sheet[open] button:has-text("Completar")');
+  await page.click('#sheet[open] [data-choice="direct"]');
   check(await until(async () => { const st = await import('./js/store.js'); const mine = [...st.S.tracks.values()].filter(t => ['DESPECHÁ', 'Canción Escondida', 'Track 05'].includes(t.title)); return mine.every(t => t.genres?.length && (t.coverId || t.coverUrl) && !st.fileOutdated(t)); }, null, 90000), '2. Termina con todo completado y guardado en los archivos');
   all = await tracks();
   const by = t => all.find(x => x.title === t) || {};
@@ -133,6 +138,8 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
   const pr = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', f]).toString());
   const tg = pr.format.tags || {};
   check(tg.album === 'MOTOMAMI +' && /Pop Latino/.test(tg.genre || '') && pr.streams.some(s => s.disposition?.attached_pic), `   En el archivo subido: álbum, género y portada (${JSON.stringify({ album: tg.album, genre: tg.genre })})`);
+  check(titled.join() === 'Track 05' && (await page.evaluate(async () => [...(await import('./js/store.js')).S.tracks.values()].every(t => t.titleChecked))), `   Paso de títulos: todos revisados; a la IA solo «Track 05», que los catálogos no pueden buscar (${titled.join(', ')})`);
+  check(MINE.every(n => all.some(t => t.title === n)), '   Los títulos que ya estaban bien no cambian');
   check(!(await page.$('#sheet[open]')), '   Sin preguntas a mitad (el etiquetado ya no pide confirmar por separado)');
   await page.goto(APP + '#/inicio'); await page.goto(APP + '#/ajustes/desarrollador'); await page.waitForSelector('[data-act="ai-all"]');
   check(/No falta nada por completar|sin álbum/.test(await page.innerText('.ai-all')), `5. Después: «${(await page.innerText('.ai-all')).replace(/\s+/g, ' ').slice(0, 120)}»`);

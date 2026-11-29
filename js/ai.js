@@ -189,6 +189,30 @@ Devuelve una entrada por cada canción recibida, con el mismo "i".`,
   refusal: 'El modelo declinó identificar este grupo de canciones',
   shape: '\n\nResponde únicamente con un objeto JSON de la forma {"songs":[{"i":0,"known":true,"album":"…","artist":"…","year":2020}]}.',
 };
+const TITLES = {
+  name: 'titulos',
+  system: `Ayudas a corregir el título de canciones mal etiquetadas. Recibes una lista JSON de canciones con su índice "i", el título tal como venía en el archivo (puede traer basura como "Track 03", números de pista, el nombre del artista, "(Official Video)", faltas de ortografía o no tener tildes), sus artistas, el álbum, el número de pista y el año.
+
+Para cada canción devuelve:
+- "known": true solo si reconoces con seguridad qué canción es (por su título, o por su álbum y número de pista).
+- "title": el título oficial con su ortografía exacta (tildes, mayúsculas y signos como se publicó). Sin traducirlo y sin añadir ni quitar versiones (Remix, Live, Acoustic…) o invitados que no consten en el archivo.
+- "artist": el artista principal de la canción.
+
+Si no la reconoces, devuelve known false y textos vacíos: un dato equivocado es peor que ninguno. No inventes títulos.
+Devuelve una entrada por cada canción recibida, con el mismo "i".`,
+  schema: {
+    type: 'object', additionalProperties: false, required: ['songs'],
+    properties: { songs: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['i', 'known', 'title', 'artist'],
+      properties: { i: { type: 'integer' }, known: { type: 'boolean' }, title: { type: 'string' }, artist: { type: 'string' } } } } },
+  },
+  gemini: {
+    type: 'OBJECT', required: ['songs'],
+    properties: { songs: { type: 'ARRAY', items: { type: 'OBJECT', required: ['i', 'known', 'title', 'artist'],
+      properties: { i: { type: 'INTEGER' }, known: { type: 'BOOLEAN' }, title: { type: 'STRING' }, artist: { type: 'STRING' } } } } },
+  },
+  refusal: 'El modelo declinó identificar este grupo de canciones',
+  shape: '\n\nResponde únicamente con un objeto JSON de la forma {"songs":[{"i":0,"known":true,"title":"…","artist":"…"}]}.',
+};
 const ask = (cfg, user, task) => (cfg.provider === 'anthropic' ? askAnthropic(cfg, user, task) : cfg.provider === 'gemini' ? askGemini(cfg, user, task) : askOpenAI(cfg, user, task));
 
 const geminiError = (status, msg) => (/api key/i.test(msg) ? new Error('La clave de la API no es válida') : httpError(status, msg));
@@ -274,6 +298,24 @@ export async function tagTracks(tracks, cfg) {
  * proveedor, clave y modelo que los géneros. Devuelve un array alineado con `tracks`:
  * {album, artist, year} o null si la IA no la reconoce.
  */
+/**
+ * Título oficial que propone la IA para canciones que los catálogos no reconocen: [{title, artist}|null].
+ * Hay que comprobarlo después en un catálogo; aquí no se acepta nada.
+ */
+export async function identifyTitles(tracks, cfg) {
+  const lack = missing(cfg);
+  if (lack) throw new Error(`Falta ${lack} en Ajustes → Modo desarrollador`);
+  const songs = tracks.map((t, i) => ({ i, titulo: t.title, artistas: t.artists || [t.artist], album: t.album || '', pista: t.trackNo || null, anio: t.year || null }));
+  const parsed = parseJson(await ask(cfg, JSON.stringify({ canciones: songs }), TITLES));
+  const out = tracks.map(() => null);
+  for (const s of parsed.songs || []) {
+    if (!Number.isInteger(s.i) || s.i < 0 || s.i >= tracks.length || !s.known) continue;
+    const title = String(s.title || '').trim(), artist = String(s.artist || '').trim();
+    if (title) out[s.i] = { title, artist };
+  }
+  return out;
+}
+
 export async function identifyReleases(tracks, cfg) {
   const lack = missing(cfg);
   if (lack) throw new Error(`Falta ${lack} en Ajustes → Modo desarrollador`);

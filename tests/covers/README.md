@@ -33,3 +33,22 @@ cd tests/covers && NODE_PATH=/opt/node-tools/node_modules node covers-e2e.cjs
 ```
 
 Resultado: 39 comprobaciones correctas. Incluye una IA que no contesta: se abandona a tiempo y la búsqueda sigue sin ella.
+
+## Corregir los títulos
+
+`titles-e2e.cjs` prueba la corrección de títulos del modo desarrollador con nueve canciones MP3 reales en el emulador de Oracle. La IA, Apple y MusicBrainz se simulan; **no se ha probado contra los catálogos reales**.
+
+- Limpieza: «01 - Rosalía - Saoko (Official Video)» y «Banda Local - Otra Canción_HD».
+- Ortografía oficial de Apple («SAOKO», «Don't Start Now» con comilla recta) y de MusicBrainz («Canción Escondida»).
+- La IA solo recibe las que no tienen los catálogos. Su propuesta se acepta si Apple la confirma en el mismo álbum y pista («Track 03» → «Luz de Luna»), y se rechaza si la pista no coincide («Track 07») o el catálogo la tiene con otro artista («Inventada»).
+- Mayúsculas sin título oficial: «MI CANCIÓN PROPIA» → «Mi canción propia». «Hey Jude» se queda como está.
+- «Revisar antes»: seis cambios, se desmarca uno y se aplican cinco. El resumen y la marca de revisadas son correctos.
+- «Aplicar directamente», sin revisión y sin IA. Se descarta el «(Remastered 2015)» del catálogo.
+- El título se escribe en el archivo de la nube.
+- Menú ⋯ → «Corregir título» en el móvil (390 px): una propuesta y «El título ya estaba bien».
+
+```bash
+cd tests/covers && NODE_PATH=/opt/node-tools/node_modules node titles-e2e.cjs
+```
+
+Resultado: 32 comprobaciones correctas. `complete-e2e.cjs` comprueba además que en «Completarlo todo» los títulos son el primer paso (17 comprobaciones).

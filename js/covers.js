@@ -380,5 +380,54 @@ export async function albumOf({ title, artist, album = '' }) {
   return answered ? null : undefined;
 }
 
+// --- título oficial ------------------------------------------------------
+const plainQuotes = s => String(s || '').replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"');
+// Para comparar: «ft.» y «featuring» como «feat», y sin apóstrofos («Don't» y «dont» son lo mismo).
+const featKey = s => norm(String(s || '').replace(/\b(?:ft|featuring)\b\.?/gi, 'feat').replace(/['‘’ʼ`´]/g, ''));
+const unbracket = s => lessFeat(s).replace(/\s*[([][^)\]]*[)\]]/g, '').replace(/\s+[-–—]\s+[^-–—]*(remaster|version|versión|mono|stereo|edit|mix)[^-–—]*$/i, '').trim();
+/** De lo que da un catálogo, la forma que coincide con `want` (mismo texto salvo tildes, mayúsculas y signos). */
+function respell(found, want) {
+  for (const c of [found, lessFeat(found), unbracket(found)].map(plainQuotes)) if (c && featKey(c) === featKey(want)) return c;
+  return '';
+}
+/**
+ * Título oficial de una canción según Apple (iTunes) y, si no, MusicBrainz: {title, from}.
+ * - Sin `confirm`: la ortografía oficial del mismo título (solo cambian tildes, mayúsculas y signos:
+ *   «dont start now» → «Don't Start Now»). Nunca cambia el contenido.
+ * - Con `confirm` (lo que propone la IA): el catálogo tiene que tener esa canción de ese artista y, si se
+ *   conocen, en ese álbum y con ese número de pista. Si no, no se acepta.
+ * null si ningún catálogo la tiene así; undefined si no contestó ninguno.
+ */
+export async function titleOf({ title, artist, album = '', trackNo = 0, confirm = false }) {
+  if (!searchable(title, artist)) return null;
+  const okAlbum = name => !album || sameTitle(releaseName(name), album) || sameTitle(releaseName(name), title);
+  const pick = (found, alb, no) => {
+    if (confirm && (!okAlbum(alb) || (trackNo && no && trackNo !== no))) return '';
+    return respell(found, title) || (confirm && featKey(unbracket(found)) === featKey(unbracket(title)) ? plainQuotes(unbracket(found)) : '');
+  };
+  let answered = false;
+  const res = await itunes({ term: `${artist} ${lessFeat(title)}`, entity: 'song' });
+  if (res !== undefined) {
+    answered = true;
+    for (const x of res) {
+      if (!sameArtist([{ name: x.artistName }], artist)) continue;
+      const t = pick(x.trackName, x.collectionName, x.trackNumber);
+      if (t) return { title: t, from: 'apple' };
+    }
+  }
+  let d;
+  try { d = await mb(`recording/?query=${encodeURIComponent(`recording:${q(lessFeat(title))} AND artist:${q(artist)}`)}&fmt=json&limit=8`); answered = true; }
+  catch { /* MusicBrainz no contesta */ }
+  for (const rec of d?.recordings || []) {
+    if ((rec.score ?? 100) < MIN_SCORE || !sameArtist(rec['artist-credit'], artist)) continue;
+    const rels = rec.releases?.length ? rec.releases : [{}];
+    for (const rel of rels) {
+      const t = pick(rec.title, rel['release-group']?.title || rel.title || (album ? '' : title), 0);
+      if (t) return { title: t, from: 'musicbrainz' };
+    }
+  }
+  return answered ? null : undefined;
+}
+
 // Consultas a MusicBrainz en la misma cola (una por segundo), para el perfil de artistas y canciones.
 export { mb as musicbrainz };

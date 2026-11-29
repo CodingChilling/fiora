@@ -1,10 +1,11 @@
 // Interfaz de Fiora: navegación, pantallas, menús y reproductor.
 import * as kb from './knowledge.js';
 import * as modes from './modes.js';
-import { fileOutdated, S, load, on, emit, isFav, toggleFav, allTracks, everyTrack, trackBucketId, livePlaylists, savePlaylist, saveKV, saveTrack, collator, artistsOf, albumArtistOf, setEdit, MOODS, daypart, genreOptions } from './store.js';
+import { fileOutdated, S, load, on, emit, isFav, toggleFav, allTracks, everyTrack, trackBucketId, livePlaylists, savePlaylist, saveKV, saveTrack, collator, artistsOf, albumArtistOf, setEdit, setEdits, MOODS, daypart, genreOptions } from './store.js';
 import * as db from './db.js';
 import * as ai from './ai.js';
 import * as covers from './covers.js';
+import * as titles from './titles.js';
 import { splitArtists, shrinkCover, hash } from './tags.js';
 import * as lib from './library.js';
 import * as player from './player.js';
@@ -126,6 +127,21 @@ function confirmDlg(title, text, ok = 'Eliminar') {
       <div class="actions"><button class="btn ghost" data-x>Cancelar</button><button class="btn danger" data-ok>${esc(ok)}</button></div></div>`,
     e => {
       if (e.target.closest('[data-ok]')) { result = true; sheet.close(); }
+      else if (e.target.closest('[data-x]')) sheet.close();
+    });
+    sheet.addEventListener('close', () => resolve(result), { once: true });
+  });
+}
+
+/** Diálogo con varias opciones: [[clave, texto, principal?], …]. Devuelve la clave elegida o null. */
+function choiceDlg(title, text, choices) {
+  return new Promise(resolve => {
+    let result = null;
+    openSheet(`<div class="dlg"><h3>${esc(title)}</h3><p>${esc(text)}</p>
+      <div class="actions"><button class="btn ghost" data-x>Cancelar</button>${choices.map(([k, label, main]) => `<button class="btn ${main ? 'primary' : ''}" data-choice="${esc(k)}">${esc(label)}</button>`).join('')}</div></div>`,
+    e => {
+      const b = e.target.closest('[data-choice]');
+      if (b) { result = b.dataset.choice; sheet.close(); }
       else if (e.target.closest('[data-x]')) sheet.close();
     });
     sheet.addEventListener('close', () => resolve(result), { once: true });
@@ -889,6 +905,7 @@ async function viewSettings(sec) {
   const untagged = tracks.filter(needsTags).length;
   const coverless = tracks.filter(needsCover).length;
   const albumless = tracks.filter(albumPending).length, albumTried = tracks.filter(t => needsAlbum(t) && t.albumTried).length;
+  const unchecked = tracks.filter(titlePending).length;
   const pendingFiles = dev ? tracks.filter(fileOutdated) : [];
   const writable = pendingFiles.filter(cloud.canWriteFile);
   const dups = dev ? lib.findDuplicates(dupKeep) : [], extra = dups.reduce((n, g) => n + g.tracks.length - 1, 0);
@@ -1032,12 +1049,13 @@ async function viewSettings(sec) {
             ${A.provider !== 'anthropic' ? '<button type="button" class="btn" data-act="ai-models">Ver modelos disponibles</button>' : ''}
             ${aiKey ? '<button type="button" class="btn ghost danger" data-act="ai-forget">Quitar clave</button>' : ''}</div>
           ${prov.site ? `<small class="muted">La clave se crea en ${prov.site}.${prov.help ? ` ${esc(prov.help)}` : ''}</small>` : '<small class="muted">Vale cualquier servicio con API compatible con la de OpenAI (OpenRouter, Groq, Mistral, un modelo local…), siempre que admita llamadas desde el navegador.</small>'}</form>
-        ${aiReady ? `<div class="sub-panel ai-all"><b>Completarlo todo</b><small>${untagged || coverless || albumless ? `Busca el álbum, después la portada y al final los géneros de las que les falte (${[albumless && `${albumless} sin álbum`, coverless && `${coverless} sin portada`, untagged && `${untagged} sin etiquetar`].filter(Boolean).join(' · ')}), y lo guarda todo en los archivos.` : 'No falta nada por completar.'}</small>
-          <div class="actions"><button class="btn primary" data-act="ai-all" ${untagged || coverless || albumless ? '' : 'disabled'}>${icon('spark')}Completarlo todo con IA</button></div></div>
+        ${aiReady ? `<div class="sub-panel ai-all"><b>Completarlo todo</b><small>${unchecked || untagged || coverless || albumless ? `Corrige los títulos, busca el álbum, después la portada y al final los géneros de las que les falte (${[unchecked && `${unchecked} títulos sin revisar`, albumless && `${albumless} sin álbum`, coverless && `${coverless} sin portada`, untagged && `${untagged} sin etiquetar`].filter(Boolean).join(' · ')}), y lo guarda todo en los archivos.` : 'No falta nada por completar.'}</small>
+          <div class="actions"><button class="btn primary" data-act="ai-all" ${unchecked || untagged || coverless || albumless ? '' : 'disabled'}>${icon('spark')}Completarlo todo con IA</button></div></div>
           <small class="muted">O cada cosa por separado:</small>
           <div class="actions" style="margin-top:8px"><button class="btn" data-act="ai-tag-all" ${untagged ? '' : 'disabled'}>${icon('spark')}${untagged ? `Etiquetar ${plural(untagged, 'canción', 'canciones')} sin etiquetar` : 'Todas las canciones están etiquetadas'}</button>
           <button class="btn" data-act="ai-covers" ${coverless ? '' : 'disabled'}>${icon('disc')}${coverless ? `Buscar portada de ${plural(coverless, 'canción', 'canciones')} sin portada` : 'No quedan canciones sin portada por buscar'}</button>
-          <button class="btn" data-act="ai-albums" ${albumless ? '' : 'disabled'}>${icon('library')}${albumless ? `Buscar álbum de ${plural(albumless, 'canción', 'canciones')} sin álbum` : 'No quedan canciones sin álbum por buscar'}</button></div>
+          <button class="btn" data-act="ai-albums" ${albumless ? '' : 'disabled'}>${icon('library')}${albumless ? `Buscar álbum de ${plural(albumless, 'canción', 'canciones')} sin álbum` : 'No quedan canciones sin álbum por buscar'}</button>
+          <button class="btn" data-act="ai-titles" ${unchecked ? '' : 'disabled'}>${icon('edit')}${unchecked ? `Corregir títulos de ${plural(unchecked, 'canción', 'canciones')} sin revisar` : 'Todos los títulos están revisados'}</button></div>
           ${albumTried ? `<small class="muted">${plural(albumTried, 'canción', 'canciones')} sin álbum ya se ${albumTried === 1 ? 'buscó' : 'buscaron'} sin encontrarlo; puedes reintentarlo desde su menú ⋯ → «Buscar álbum».</small>` : ''}
           <details class="more flat"><summary>Cómo se buscan las portadas</summary><p>Se buscan con los datos de cada canción en Apple (iTunes), YouTube Music (a través de Piped) y MusicBrainz (Cover Art Archive), gratuitos y sin clave; la IA solo ayuda con las que no aparecen. Si el disco no tiene portada, se usa la de otra canción del mismo álbum o artista y, si no, se genera una con el título: ninguna se queda sin portada. Las portadas se escriben en el archivo y se suben a la nube junto con los metadatos.</p></details>` : ''}</section>` : ''}`;
   const sects = SET_SECS.map(([id, ic, title, hue]) => ({ id, ic, title, hue, sum: {
@@ -1481,6 +1499,8 @@ const needsTags = t => !t.aiTagged && !(t.moods || []).length;
 // Canciones de la biblioteca sin portada (ninguna se queda así tras buscarlas).
 const needsCover = t => !t.coverId && !t.coverUrl;
 const needsAlbum = t => !t.album && !t.radio;
+// Títulos que todavía no se han revisado (cada canción se revisa una vez; desde el menú ⋯, cuando se quiera).
+const titlePending = t => !t.radio && !t.titleChecked;
 // Las que ya se buscaron sin éxito no se vuelven a enviar en bloque (sí desde el menú ⋯ de la canción).
 const albumPending = t => needsAlbum(t) && !t.albumTried;
 const quoteList = list => (list || []).map(a => (String(a).includes(',') ? `"${a}"` : a)).join(', ');
@@ -1655,13 +1675,15 @@ async function tagMany(tracks, { write = true } = {}) {
 }
 
 /**
- * Completa de una vez lo que falta, en el orden en que se ayudan: primero el álbum (con él se
+ * Completa de una vez lo que falta, en el orden en que se ayudan: primero los títulos (con el título
+ * bien escrito se encuentra todo lo demás), luego el álbum (con él se
  * encuentran mejor las portadas y los géneros), después la portada y al final los géneros y lo que
  * transmite. Cada paso usa lo que dejó el anterior. Los archivos se escriben y suben una sola vez.
  */
-async function completeAll() {
+async function completeAll({ review = false } = {}) {
   try { await aiOptions(); } catch (e) { return toast(e.message, 8000); }
   const STEPS = [
+    ['Títulos', titlePending, l => findTitles(l, { write: false, review })],
     ['Álbum', albumPending, l => findAlbums(l, { write: false })],
     ['Portada', needsCover, l => findCovers(l, { write: false })],
     ['Géneros y lo que transmite', needsTags, l => tagMany(l, { write: false })],
@@ -1671,13 +1693,153 @@ async function completeAll() {
     const [name, need, run] = STEPS[i];
     const list = everyTrack().filter(need);
     if (!list.length) continue;
-    toast(`Paso ${i + 1} de 3 · ${name}: ${plural(list.length, 'canción', 'canciones')}`, 3000);
+    toast(`Paso ${i + 1} de ${STEPS.length} · ${name}: ${plural(list.length, 'canción', 'canciones')}`, 3000);
     for (const t of list) touched.add(t.id);
     await run(list);
   }
   const files = [...touched].map(id => S.tracks.get(id)).filter(x => x && fileOutdated(x) && cloud.canWriteFile(x));
   if (files.length) await writeFiles(files);
   refresh();
+}
+
+const TITLE_FROM = { clean: 'Limpieza', case: 'Mayúsculas', apple: 'Apple', musicbrainz: 'MusicBrainz' };
+/**
+ * Corrige los títulos, de lo más seguro a lo menos:
+ *   1. quita lo que sobra (número de pista, extensión, «(Official Video)», webs, el artista repetido…);
+ *   2. busca el título así limpio en Apple (iTunes) y MusicBrainz y toma su ortografía oficial
+ *      (tildes, mayúsculas y signos: nunca cambia el contenido);
+ *   3. las que no aparecen (o cuyo título no dice nada, como «Track 03») van a la IA, y lo que propone
+ *      solo se acepta si un catálogo tiene esa canción de ese artista (y en su álbum, si se sabe);
+ *   4. si no hay título oficial y está TODO EN MAYÚSCULAS o en minúsculas, se arregla eso.
+ * Con `review` se enseñan los cambios para elegir cuáles aplicar. Se escriben en los archivos y se suben.
+ */
+async function findTitles(tracks, { write = true, review = false } = {}) {
+  const note = toast('Preparando…', 0);
+  let opts = null, aiProblem = '', stopped = '', viaAi = 0, unconfirmed = 0;
+  try { opts = await aiOptions(); } catch (e) { aiProblem = e.message; }
+  const artistOf = t => artistsOf(t)[0] || '';
+  const cleaned = new Map(tracks.map(t => [t.id, titles.clean(t.title, artistsOf(t))]));
+  const official = new Map(), unanswered = new Set();
+  const pool = async (items, fn, n = 4) => {
+    let i = 0;
+    await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (i < items.length && !stopped) { const it = items[i++]; try { await fn(it); } catch (e) { stopped ||= e.message; } }
+    }));
+  };
+
+  // 1-2. El título limpio en los catálogos (las canciones iguales, una sola consulta).
+  const jobs = new Map(), leftovers = [];
+  for (const t of tracks) {
+    const title = cleaned.get(t.id);
+    if (!covers.searchable(title, artistOf(t))) { leftovers.push(t); continue; }
+    const key = `${covers.norm(title)}|${covers.norm(artistOf(t))}`;
+    if (!jobs.has(key)) jobs.set(key, { title, artist: artistOf(t), songs: [] });
+    jobs.get(key).songs.push(t);
+  }
+  let done = 0;
+  const list = [...jobs.values()];
+  await pool(list, async j => {
+    j.res = await covers.titleOf(j);
+    done++; note.set(`Buscando el título oficial (${tracks.length} canciones): ${done} de ${list.length}…`);
+  });
+  for (const j of list) {
+    for (const t of j.songs) {
+      if (j.res) official.set(t.id, j.res);
+      else { if (j.res === undefined) unanswered.add(t.id); leftovers.push(t); }
+    }
+  }
+
+  // 3. La IA para las que faltan; lo que diga se comprueba en los catálogos.
+  if (opts) for (let i = 0; i < leftovers.length && !stopped; i += ai.BATCH) {
+    const chunk = leftovers.slice(i, i + ai.BATCH);
+    const label = `Identificando con IA: ${i + 1}–${i + chunk.length} de ${leftovers.length}…`, t0 = Date.now();
+    note.set(label);
+    const tick = setInterval(() => { const sec = Math.round((Date.now() - t0) / 1000); if (sec >= 5) note.set(`${label} (${sec} s)`); }, 1000);
+    let ids;
+    try { ids = await ai.identifyTitles(chunk, opts); }
+    catch (e) { aiProblem = e.message; ids = chunk.map(() => null); }
+    finally { clearInterval(tick); }
+    const checks = chunk.map((t, k) => ({ t, id: ids[k] })).filter(x => x.id);
+    done = 0;
+    await pool(checks, async x => {
+      const mine = artistOf(x.t), artist = covers.unknownArtist(mine) ? x.id.artist : mine;
+      // Si el archivo dice otro artista, es otra canción: no se acepta.
+      if (!covers.unknownArtist(mine) && x.id.artist && !covers.sameArtist([{ name: x.id.artist }], mine)) { x.res = null; return; }
+      x.res = await covers.titleOf({ title: x.id.title, artist, album: x.t.album || '', trackNo: x.t.trackNo || 0, confirm: true });
+      done++; note.set(`Comprobando lo que propone la IA: ${done} de ${checks.length}…`);
+    });
+    for (const x of checks) {
+      if (!('res' in x)) continue;
+      if (x.res) { official.set(x.t.id, { ...x.res, ai: true }); viaAi++; unanswered.delete(x.t.id); }
+      else { unconfirmed++; if (x.res === undefined) unanswered.add(x.t.id); }
+    }
+  }
+
+  // 4. Lo que queda: el título limpio, con las mayúsculas arregladas si hace falta.
+  const changes = [];
+  for (const t of tracks) {
+    const o = official.get(t.id), c = cleaned.get(t.id);
+    const title = o ? o.title : titles.fixCase(c);
+    if (!title || title === t.title) continue;
+    const why = o ? [`${o.ai ? 'IA + ' : ''}${TITLE_FROM[o.from]}`] : [c !== t.title && TITLE_FROM.clean, title !== c && TITLE_FROM.case].filter(Boolean);
+    changes.push({ t, title, why: why.join(' · ') });
+  }
+  let accepted = changes;
+  if (review && changes.length) {
+    note.done('');
+    accepted = await reviewTitles(changes);
+    if (!accepted) { toast('No se ha cambiado ningún título'); return []; }
+  }
+
+  // Las revisadas se marcan para no volver a enviarlas en bloque (salvo si los catálogos no contestaron).
+  const take = new Map(accepted.map(x => [x.t.id, x.title]));
+  const pairs = [];
+  for (const t of tracks) {
+    const f = {};
+    if (take.has(t.id)) f.title = take.get(t.id);
+    if (!stopped && !unanswered.has(t.id)) f.titleChecked = true;
+    if (Object.keys(f).length) pairs.push([t, f]);
+  }
+  await setEdits(pairs);
+  const changed = accepted.map(x => x.t);
+  emit('library');
+  if (P.current && changed.some(t => t.id === P.current.id)) { renderMini(); renderNow(); }
+  const count = k => accepted.filter(x => x.why.includes(TITLE_FROM[k])).length;
+  const msg = [changes.length ? `${plural(changed.length, 'título corregido', 'títulos corregidos')}${viaAi ? ` (${viaAi} con ayuda de la IA)` : ''}` : (tracks.length === 1 ? 'El título ya estaba bien' : 'Todos los títulos estaban bien'),
+    changed.length && [count('apple') && `Apple (${count('apple')})`, count('musicbrainz') && `MusicBrainz (${count('musicbrainz')})`, count('clean') && `limpieza (${count('clean')})`, count('case') && `mayúsculas (${count('case')})`].filter(Boolean).join(', '),
+    changes.length > accepted.length && `${changes.length - accepted.length} descartados`,
+    unconfirmed && `${plural(unconfirmed, 'propuesta', 'propuestas')} de la IA sin confirmar en los catálogos (no se han puesto)`,
+    unanswered.size && `${unanswered.size} sin respuesta de los catálogos: vuelve a intentarlo más tarde`,
+    aiProblem && leftovers.length && `sin ayuda de la IA (${aiProblem})`,
+    stopped && `se detuvo: ${stopped}`].filter(Boolean).join(' · ');
+  (review && changes.length ? toast(msg, 9000) : note.done(msg, 9000));
+  const files = changed.map(x => S.tracks.get(x.id) || x).filter(x => fileOutdated(x) && cloud.canWriteFile(x));
+  if (files.length && write) await writeFiles(files);
+  return changed;
+}
+
+/** Enseña los títulos que se cambiarían («antes → después») para elegir cuáles. Devuelve los elegidos o null. */
+function reviewTitles(changes) {
+  return new Promise(resolve => {
+    let result = null;
+    const rows = changes.map((x, i) => `<label class="tfix"><input type="checkbox" name="c" value="${i}" checked>
+      <span class="tfix-t"><s>${esc(x.t.title)}</s><b>${esc(x.title)}</b><small>${esc(artistsOf(x.t).join(', ') || 'Artista desconocido')} · ${esc(x.why)}</small></span></label>`).join('');
+    openSheet(`<form class="dlg tfix-dlg" method="dialog"><h3>Revisa los títulos</h3>
+      <p>${changes.length > 1 ? `${changes.length} cambios propuestos. Desmarca los que no quieras: esas canciones se quedan como están.` : 'Se propone este cambio. Desmárcalo si no lo quieres.'}</p>
+      ${changes.length > 1 ? '<div class="actions tfix-all"><button type="button" class="btn ghost sm" data-all="1">Marcar todos</button><button type="button" class="btn ghost sm" data-all="0">Desmarcar todos</button></div>' : ''}
+      <div class="tfix-list">${rows}</div>
+      <div class="actions"><button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-apply>Aplicar ${changes.length}</button></div></form>`,
+    e => {
+      const all = e.target.closest('[data-all]');
+      if (all) { for (const c of form.querySelectorAll('[name=c]')) c.checked = all.dataset.all === '1'; count(); }
+      else if (e.target.closest('[data-x]')) sheet.close();
+    });
+    const form = $('form', sheet), btn = $('[data-apply]', form);
+    const count = () => { const n = form.querySelectorAll('[name=c]:checked').length; btn.textContent = n ? `Aplicar ${n}` : 'Aplicar'; };
+    form.addEventListener('change', count);
+    form.onsubmit = () => { result = [...form.querySelectorAll('[name=c]:checked')].map(c => changes[+c.value]); };
+    sheet.addEventListener('close', () => resolve(result), { once: true });
+  });
 }
 
 /**
@@ -2091,6 +2253,7 @@ function trackMenu(t, o = {}, i = -1) {
     lib_ && devOn() && { icon: 'edit', label: 'Editar metadatos', fn: () => editTrack(t) },
     lib_ && devOn() && aiIsReady() && !t.coverId && !t.coverUrl && { icon: 'disc', label: 'Buscar portada', fn: () => findCovers([t]) },
     lib_ && devOn() && aiIsReady() && needsAlbum(t) && { icon: 'library', label: 'Buscar álbum', fn: () => findAlbums([t]) },
+    lib_ && devOn() && aiIsReady() && { icon: 'edit', label: 'Corregir título', fn: () => findTitles([t], { review: true }) },
     lib_ && { icon: 'heart', label: isFav(t.id) ? 'Quitar de favoritas' : 'Me gusta', fn: () => toggleFav(t.id) },
     !t.radio && { icon: 'note', label: 'Sobre esta canción', fn: () => songSheet(t) },
     lib_ && { icon: 'spark', label: 'Radio de esta canción', fn: () => { player.playQueue(recs.songRadio(t)); toast('Mezcla creada a partir de la canción'); } },
@@ -2337,12 +2500,24 @@ const ACTIONS = {
   },
   async 'ai-all'() {
     if (!devOn()) return;
-    const n = [everyTrack().filter(albumPending).length, everyTrack().filter(needsCover).length, everyTrack().filter(needsTags).length];
+    const n = [everyTrack().filter(titlePending).length, everyTrack().filter(albumPending).length, everyTrack().filter(needsCover).length, everyTrack().filter(needsTags).length];
     if (!n.some(Boolean)) return;
     const A = aiConf(), service = ai.PROVIDERS[A.provider].name;
-    if (!(await confirmDlg('¿Completar lo que falta?',
-      `Se hace en tres pasos, cada uno con lo que dejó el anterior: ${[n[0] && `álbum de ${plural(n[0], 'canción', 'canciones')}`, n[1] && `portada de ${n[1]}`, n[2] && `géneros y lo que transmite de ${n[2]}`].filter(Boolean).join(', ')} (el número puede cambiar al ir completándose). Álbumes y portadas se buscan primero en Apple (iTunes), YouTube Music y MusicBrainz, sin IA; a ${service} solo van las que no aparecen y el etiquetado, con tu clave (puede tener un coste en tu cuenta). Al final todo se escribe en los archivos y se sube a la nube.`, 'Completar'))) return;
-    completeAll();
+    const text = `Se hace en cuatro pasos, cada uno con lo que dejó el anterior: ${[n[0] && `títulos de ${plural(n[0], 'canción', 'canciones')} sin revisar`, n[1] && `álbum de ${n[1]}`, n[2] && `portada de ${n[2]}`, n[3] && `géneros y lo que transmite de ${n[3]}`].filter(Boolean).join(', ')} (el número puede cambiar al ir completándose). Títulos, álbumes y portadas se buscan primero en Apple (iTunes), YouTube Music y MusicBrainz, sin IA; a ${service} solo van las que no aparecen y el etiquetado, con tu clave (puede tener un coste en tu cuenta). Al final todo se escribe en los archivos y se sube a la nube.`;
+    const pick = n[0]
+      ? await choiceDlg('¿Completar lo que falta?', `${text} Puedes revisar los títulos antes de que se cambien.`, [['review', 'Revisar los títulos'], ['direct', 'Completar sin revisar', true]])
+      : (await confirmDlg('¿Completar lo que falta?', text, 'Completar')) && 'direct';
+    if (pick) completeAll({ review: pick === 'review' });
+  },
+  async 'ai-titles'() {
+    if (!devOn()) return;
+    const list = everyTrack().filter(titlePending);
+    const A = aiConf(), service = ai.PROVIDERS[A.provider].name;
+    if (!list.length) return;
+    const pick = await choiceDlg(`¿Corregir el título de ${plural(list.length, 'canción', 'canciones')}?`,
+      `Se quita lo que sobra (números de pista, «(Official Video)», webs, el artista repetido…) y se busca la ortografía oficial en Apple (iTunes) y MusicBrainz. Solo las que no aparezcan van a ${service} con tu clave (puede tener un coste en tu cuenta), y lo que proponga se comprueba en esos catálogos. Si no hay título oficial, se arreglan los que están todo en mayúsculas o minúsculas. Los cambios se escriben en los archivos y se suben a la nube.`,
+      [['review', 'Revisar antes'], ['direct', 'Aplicar directamente', true]]);
+    if (pick) findTitles(list, { review: pick === 'review' });
   },
   async 'ai-albums'() {
     if (!devOn()) return;
