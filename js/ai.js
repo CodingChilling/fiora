@@ -80,17 +80,17 @@ export const TIMEOUT = 90000;
 let timeoutMs = TIMEOUT;
 /** Cambia el tiempo máximo de espera (para las pruebas). */
 export const setTimeoutMs = ms => { timeoutMs = ms || TIMEOUT; };
-async function post(url, headers, body) {
-  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), timeoutMs);
+async function post(url, headers, body, ms = timeoutMs) {
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), ms);
   try {
     let r;
     try { r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ac.signal }); }
     catch {
-      if (ac.signal.aborted) throw new Error(`El servicio de IA no ha respondido en ${Math.round(timeoutMs / 1000)} segundos`);
+      if (ac.signal.aborted) throw new Error(`El servicio de IA no ha respondido en ${Math.round(ms / 1000)} segundos`);
       throw new Error(navigator.onLine ? 'No se pudo contactar con el servicio de IA (puede que no admita llamadas desde el navegador)' : 'No hay conexión a internet');
     }
     const data = await r.json().catch(() => null);
-    if (ac.signal.aborted) throw new Error(`El servicio de IA no ha respondido en ${Math.round(timeoutMs / 1000)} segundos`);
+    if (ac.signal.aborted) throw new Error(`El servicio de IA no ha respondido en ${Math.round(ms / 1000)} segundos`);
     return { r, data, msg: data?.error?.message || (typeof data?.error === 'string' ? data.error : '') || `Respuesta ${r.status}` };
   } finally { clearTimeout(timer); }
 }
@@ -107,7 +107,7 @@ async function askAnthropic(cfg, user, task = TAGS) {
   };
   // Si el modelo declina una petición, la API la reintenta sola en el modelo de reserva recomendado.
   if (!cfg.model.includes('haiku')) { body.fallbacks = 'default'; headers['anthropic-beta'] = 'server-side-fallback-2026-07-01'; }
-  const { r, data, msg } = await post(ANTHROPIC, headers, body);
+  const { r, data, msg } = await post(ANTHROPIC, headers, body, cfg.ms);
   if (!r.ok) throw httpError(r.status, msg);
   if (data.stop_reason === 'refusal') throw new Error(task.refusal);
   if (data.stop_reason === 'max_tokens') throw new Error('La respuesta se cortó. Prueba con menos canciones');
@@ -130,7 +130,7 @@ async function askOpenAI(cfg, user, task = TAGS) {
   for (const format of formats) {
     const body = { model: cfg.model, messages: [{ role: 'system', content: task.system + (format?.type === 'json_schema' ? '' : shape) }, { role: 'user', content: user }] };
     if (format) body.response_format = format;
-    last = await post(`${baseUrl(cfg)}/chat/completions`, headers, body);
+    last = await post(`${baseUrl(cfg)}/chat/completions`, headers, body, cfg.ms);
     if (last.r.ok) {
       const m = last.data?.choices?.[0]?.message;
       if (m?.refusal) throw new Error(task.refusal);
@@ -213,7 +213,46 @@ Devuelve una entrada por cada canción recibida, con el mismo "i".`,
   refusal: 'El modelo declinó identificar este grupo de canciones',
   shape: '\n\nResponde únicamente con un objeto JSON de la forma {"songs":[{"i":0,"known":true,"title":"…","artist":"…"}]}.',
 };
-const ask = (cfg, user, task) => (cfg.provider === 'anthropic' ? askAnthropic(cfg, user, task) : cfg.provider === 'gemini' ? askGemini(cfg, user, task) : askOpenAI(cfg, user, task));
+const askOne = (cfg, user, task) => (cfg.provider === 'anthropic' ? askAnthropic(cfg, user, task) : cfg.provider === 'gemini' ? askGemini(cfg, user, task) : askOpenAI(cfg, user, task));
+
+// --- Varios servicios: si uno falla o tarda demasiado, se pasa al siguiente --------------------
+/** Los servicios a usar, en orden: `cfg.chain` (principal y respaldos) o, si no hay, el propio cfg. */
+const chainOf = cfg => (cfg.chain?.length ? cfg.chain : [cfg]);
+// Un servicio que acaba de fallar se deja para el final durante un rato, para no esperarlo en cada grupo.
+const DOWN_MS = 5 * 60000;
+const down = new Map();
+const idOf = c => `${c.provider}|${c.model}`;
+/** Comprueba que hay al menos un servicio listo. */
+function need(cfg) {
+  const all = chainOf(cfg);
+  if (!all.some(c => !missing(c))) throw new Error(`Falta ${missing(all[0])} en Ajustes → Modo desarrollador`);
+}
+/**
+ * Pide la tarea al primer servicio; si falla (error, negativa, respuesta ilegible) o no contesta en
+ * `cfg.wait` ms, al siguiente. El último espera hasta el tiempo máximo normal. Devuelve el JSON.
+ * `cfg.onSwitch(de, a, motivo)` avisa de cada cambio.
+ */
+async function ask(cfg, user, task) {
+  const ready = chainOf(cfg).filter(c => !missing(c)), now = Date.now();
+  const list = [...ready.filter(c => !(down.get(idOf(c)) > now)), ...ready.filter(c => down.get(idOf(c)) > now)];
+  let lastErr;
+  for (let k = 0; k < list.length; k++) {
+    const c = list[k], last = k === list.length - 1;
+    try {
+      const out = parseJson(await askOne({ ...c, ms: last ? timeoutMs : Math.min(cfg.wait || timeoutMs, timeoutMs) }, user, task));
+      down.delete(idOf(c));
+      return out;
+    } catch (e) {
+      lastErr = e;
+      if (list.length > 1) down.set(idOf(c), Date.now() + DOWN_MS);
+      if (!last) cfg.onSwitch?.(PROVIDERS[c.provider]?.name || c.provider, PROVIDERS[list[k + 1].provider]?.name || list[k + 1].provider, e.message);
+    }
+  }
+  if (list.length > 1) throw new Error(`Ningún servicio de IA ha respondido (el último: ${lastErr.message})`);
+  throw lastErr;
+}
+/** Olvida qué servicios han fallado (para las pruebas y al cambiar la configuración). */
+export const resetDown = () => down.clear();
 
 const geminiError = (status, msg) => (/api key/i.test(msg) ? new Error('La clave de la API no es válida') : httpError(status, msg));
 
@@ -228,7 +267,7 @@ async function askGemini(cfg, user, task = TAGS) {
       systemInstruction: { parts: [{ text: task.system + (generationConfig.responseSchema ? '' : shape) }] },
       contents: [{ role: 'user', parts: [{ text: user }] }],
       generationConfig,
-    });
+    }, cfg.ms);
     if (last.r.ok) {
       const c = last.data?.candidates?.[0];
       if (last.data?.promptFeedback?.blockReason || ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST'].includes(c?.finishReason)) throw new Error(task.refusal);
@@ -276,11 +315,10 @@ function parseJson(text) {
  * Devuelve un array alineado con `tracks`: {genres, moods} o null si no hubo respuesta para esa canción.
  */
 export async function tagTracks(tracks, cfg) {
-  const lack = missing(cfg);
-  if (lack) throw new Error(`Falta ${lack} en Ajustes → Modo desarrollador`);
+  need(cfg);
   const songs = tracks.map((t, i) => ({ i, titulo: t.title, artistas: t.artists || [t.artist], album: t.album || '', anio: t.year || null, genero_del_archivo: (t.genres || []).join(', ') }));
   const user = JSON.stringify({ generos_ya_usados: (cfg.knownGenres || []).slice(0, 200), canciones: songs });
-  const parsed = parseJson(await ask(cfg, user, TAGS));
+  const parsed = await ask(cfg, user, TAGS);
 
   const out = tracks.map(() => null);
   for (const s of parsed.songs || []) {
@@ -303,10 +341,9 @@ export async function tagTracks(tracks, cfg) {
  * Hay que comprobarlo después en un catálogo; aquí no se acepta nada.
  */
 export async function identifyTitles(tracks, cfg) {
-  const lack = missing(cfg);
-  if (lack) throw new Error(`Falta ${lack} en Ajustes → Modo desarrollador`);
+  need(cfg);
   const songs = tracks.map((t, i) => ({ i, titulo: t.title, artistas: t.artists || [t.artist], album: t.album || '', pista: t.trackNo || null, anio: t.year || null }));
-  const parsed = parseJson(await ask(cfg, JSON.stringify({ canciones: songs }), TITLES));
+  const parsed = await ask(cfg, JSON.stringify({ canciones: songs }), TITLES);
   const out = tracks.map(() => null);
   for (const s of parsed.songs || []) {
     if (!Number.isInteger(s.i) || s.i < 0 || s.i >= tracks.length || !s.known) continue;
@@ -317,10 +354,9 @@ export async function identifyTitles(tracks, cfg) {
 }
 
 export async function identifyReleases(tracks, cfg) {
-  const lack = missing(cfg);
-  if (lack) throw new Error(`Falta ${lack} en Ajustes → Modo desarrollador`);
+  need(cfg);
   const songs = tracks.map((t, i) => ({ i, titulo: t.title, artistas: t.artists || [t.artist], album: t.album || '', anio: t.year || null }));
-  const parsed = parseJson(await ask(cfg, JSON.stringify({ canciones: songs }), RELEASES));
+  const parsed = await ask(cfg, JSON.stringify({ canciones: songs }), RELEASES);
   const out = tracks.map(() => null);
   for (const s of parsed.songs || []) {
     if (!Number.isInteger(s.i) || s.i < 0 || s.i >= tracks.length || !s.known) continue;

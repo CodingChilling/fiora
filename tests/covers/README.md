@@ -52,3 +52,18 @@ cd tests/covers && NODE_PATH=/opt/node-tools/node_modules node titles-e2e.cjs
 ```
 
 Resultado: 32 comprobaciones correctas. `complete-e2e.cjs` comprueba además que en «Completarlo todo» los títulos son el primer paso (17 comprobaciones).
+
+## Varios servicios de IA (respaldo)
+
+`ai-fallback-e2e.cjs` configura dos servicios desde Ajustes: uno compatible con OpenAI como principal y OpenAI como respaldo, los dos simulados. Comprueba:
+
+- La lista «Servicios en uso» y el tiempo de espera, que se guarda.
+- Las claves quedan cifradas.
+- Si el principal falla (500), responde el respaldo y se avisa.
+- Un servicio que acaba de fallar se deja para el final.
+- Si el principal no contesta en el tiempo elegido, se pasa al siguiente sin esperar el máximo.
+- Si fallan todos, se dice y no se etiqueta nada.
+- Se puede subir un servicio a principal y quitar otro de la lista, conservando su clave.
+- Con un solo servicio todo funciona como antes.
+
+Resultado: 17 comprobaciones correctas. **No se ha probado contra servicios de IA reales.**

@@ -6,6 +6,7 @@ import * as db from './db.js';
 import * as ai from './ai.js';
 import * as covers from './covers.js';
 import * as titles from './titles.js';
+import * as AR from './artists.js';
 import { splitArtists, shrinkCover, hash } from './tags.js';
 import * as lib from './library.js';
 import * as player from './player.js';
@@ -765,7 +766,8 @@ function viewArtist(name) {
   if (!tracks.length) return show(empty('user', 'Artista no encontrado', 'No hay canciones de este artista.'));
   const albs = albums(tracks).sort((a, b) => (b.year || 0) - (a.year || 0));
   show(`<div class="hero">${cover({ album: name, coverId: tracks.find(t => t.coverId)?.coverId, coverUrl: tracks.find(t => t.coverUrl)?.coverUrl }, 'round')}
-      <div class="info"><div class="kind">Artista</div><h1>${esc(name)}</h1><p>${plural(tracks.length, 'canción', 'canciones')}</p>${playButtons(tracks)}</div></div>
+      <div class="info"><div class="kind">Artista</div><h1>${esc(name)}</h1><p>${plural(tracks.length, 'canción', 'canciones')}</p>${playButtons(tracks)}
+        ${devOn() ? `<div class="actions art-dev"><button class="btn sm ghost" data-act="artist-rename" data-name="${esc(name)}">${icon('edit')}Renombrar</button><button class="btn sm ghost" data-act="artist-remove" data-name="${esc(name)}">${icon('x')}Quitar de sus canciones</button></div>` : ''}</div></div>
     ${albs.length ? `<h2>Álbumes</h2><div class="strip">${albs.map(albumCard).join('')}</div>` : ''}
     <h2>Canciones</h2>${rows(tracks)}
     <section class="kb" data-kb-artist="${esc(name)}"><h2>Sobre ${esc(name)}</h2>${kbWait}</section>`);
@@ -906,6 +908,7 @@ async function viewSettings(sec) {
   const coverless = tracks.filter(needsCover).length;
   const albumless = tracks.filter(albumPending).length, albumTried = tracks.filter(t => needsAlbum(t) && t.albumTried).length;
   const unchecked = tracks.filter(titlePending).length;
+  const artistTypos = dev ? AR.typos(AR.index(tracks)).length : 0;
   const pendingFiles = dev ? tracks.filter(fileOutdated) : [];
   const writable = pendingFiles.filter(cloud.canWriteFile);
   const dups = dev ? lib.findDuplicates(dupKeep) : [], extra = dups.reduce((n, g) => n + g.tracks.length - 1, 0);
@@ -1031,12 +1034,16 @@ async function viewSettings(sec) {
           ${writable.length ? `Hay ${plural(writable.length, 'canción', 'canciones')} con cambios que aún no están en su archivo.` : 'Todos los cambios están ya en los archivos.'}
           ${pendingFiles.length > writable.length ? `${plural(pendingFiles.length - writable.length, 'canción', 'canciones')} solo ${pendingFiles.length - writable.length === 1 ? 'guarda' : 'guardan'} los cambios en la app (formato OGG, WAV u Opus, música libre o sin acceso al archivo).` : ''}</p>
         ${writable.length ? `<div class="actions"><button class="btn" data-act="write-files">${icon('sync')}Guardar en ${plural(writable.length, 'archivo', 'archivos')}</button></div>` : ''}</section>
+      <section class="panel"><h2>Corregir artistas</h2>
+        <p>Renombra un artista o quítalo de las canciones en las que aparece, en toda la biblioteca a la vez: sirve para erratas («Rosalia» y «Rosalía») o para unir dos nombres del mismo artista. Sin IA: solo cambia lo que elijas, y se escribe en los archivos.</p>
+        ${artistTypos ? `<p>${artistTypos === 1 ? 'Hay un posible caso' : `Hay ${artistTypos} posibles casos`} de un mismo artista escrito de varias formas.</p>` : ''}
+        <div class="actions"><button class="btn" data-act="artists-fix">${icon('user')}Corregir artistas</button></div></section>
       <section class="panel"><h2>Géneros predefinidos</h2>
         <p>El editor ofrece una lista de géneros habituales. Aquí puedes añadir los tuyos.</p>
         ${presets.length ? `<div class="chips">${presets.map(g => `<button class="chip" data-act="preset-remove" data-g="${esc(g)}" aria-label="Quitar ${esc(g)}">${esc(g)} ✕</button>`).join('')}</div>` : ''}
         <form class="search" data-form="preset-add"><label class="field">${icon('plus')}<input name="g" placeholder="Nuevo género (p. ej. Indie Español)" autocomplete="off" maxlength="40" required></label><button class="btn">Añadir</button></form></section>
       <section class="panel"><h2>Etiquetado con IA</h2>
-        <p>Un modelo de IA propone los géneros y lo que transmite cada canción, y ayuda a encontrar portadas. Elige el servicio y pega su clave: tiene coste por uso y se guarda cifrada, solo en este dispositivo.</p>
+        <p>Un modelo de IA propone los géneros y lo que transmite cada canción, y ayuda a encontrar portadas, álbumes y títulos. Elige el servicio y pega su clave: tiene coste por uso y se guarda cifrada, solo en este dispositivo. Puedes configurar varios: si uno falla o tarda demasiado, se usa el siguiente.</p>
         <form class="stack" data-form="ai-key">
           <label class="field">${icon('compass')}<select name="provider" data-ai-provider aria-label="Servicio de IA">${Object.entries(ai.PROVIDERS).map(([id, x]) => `<option value="${id}" ${id === A.provider ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
           ${prov.needsUrl ? `<label class="field">${icon('cloud')}<input name="url" type="url" value="${esc(A.url || '')}" placeholder="Dirección de la API (https://…/v1)" autocomplete="off" required></label>` : ''}
@@ -1049,6 +1056,7 @@ async function viewSettings(sec) {
             ${A.provider !== 'anthropic' ? '<button type="button" class="btn" data-act="ai-models">Ver modelos disponibles</button>' : ''}
             ${aiKey ? '<button type="button" class="btn ghost danger" data-act="ai-forget">Quitar clave</button>' : ''}</div>
           ${prov.site ? `<small class="muted">La clave se crea en ${prov.site}.${prov.help ? ` ${esc(prov.help)}` : ''}</small>` : '<small class="muted">Vale cualquier servicio con API compatible con la de OpenAI (OpenRouter, Groq, Mistral, un modelo local…), siempre que admita llamadas desde el navegador.</small>'}</form>
+        ${aiChainHTML(A)}
         ${aiReady ? `<div class="sub-panel ai-all"><b>Completarlo todo</b><small>${unchecked || untagged || coverless || albumless ? `Corrige los títulos, busca el álbum, después la portada y al final los géneros de las que les falte (${[unchecked && `${unchecked} títulos sin revisar`, albumless && `${albumless} sin álbum`, coverless && `${coverless} sin portada`, untagged && `${untagged} sin etiquetar`].filter(Boolean).join(' · ')}), y lo guarda todo en los archivos.` : 'No falta nada por completar.'}</small>
           <div class="actions"><button class="btn primary" data-act="ai-all" ${unchecked || untagged || coverless || albumless ? '' : 'disabled'}>${icon('spark')}Completarlo todo con IA</button></div></div>
           <small class="muted">O cada cosa por separado:</small>
@@ -1504,7 +1512,11 @@ const titlePending = t => !t.radio && !t.titleChecked;
 // Las que ya se buscaron sin éxito no se vuelven a enviar en bloque (sí desde el menú ⋯ de la canción).
 const albumPending = t => needsAlbum(t) && !t.albumTried;
 const quoteList = list => (list || []).map(a => (String(a).includes(',') ? `"${a}"` : a)).join(', ');
-/** Configuración de IA de este dispositivo: un proveedor activo y una clave y un modelo por proveedor. */
+/**
+ * Configuración de IA de este dispositivo: una clave y un modelo por servicio, el servicio que se está
+ * editando en Ajustes (`provider`) y los que se usan, en orden (`order`): el primero es el principal y
+ * los demás, respaldos por si falla o tarda más de `wait` segundos.
+ */
 function aiConf() {
   const s = S.settings;
   if (!s.ai) {
@@ -1512,15 +1524,46 @@ function aiConf() {
     if (s.aiKey) { s.ai.keys.anthropic = s.aiKey; s.ai.models.anthropic = s.aiModel || ai.DEFAULT_MODEL; }   // versión anterior
     delete s.aiKey; delete s.aiModel;
   }
+  if (!Array.isArray(s.ai.order)) s.ai.order = provReady(s.ai, s.ai.provider) ? [s.ai.provider] : [];   // versión anterior: uno solo
   return s.ai;
 }
-/** Opciones para llamar a la IA. La clave se descifra justo antes de usarla y no se guarda descifrada. */
-const aiOptions = async (key = null) => {
-  const A = aiConf();
-  return { provider: A.provider, key: key ?? await vault.unseal(A.keys[A.provider], A.provider), model: A.models[A.provider] || (A.provider === 'anthropic' ? ai.DEFAULT_MODEL : ''), url: A.url, knownGenres: genreOptions() };
+const provModel = (A, p) => A.models[p] || (p === 'anthropic' ? ai.DEFAULT_MODEL : '');
+const provReady = (A, p) => !!ai.PROVIDERS[p] && !ai.missing({ provider: p, key: A.keys[p] ? 'x' : '', model: provModel(A, p), url: A.url });
+const AI_WAITS = [20, 30, 45, 60, 90];
+/** Servicios que se usarán, en orden (solo los que están listos). Si no hay ninguno, el que se edita. */
+function aiChain() {
+  const A = aiConf(), list = A.order.filter(p => provReady(A, p));
+  return list.length ? list : [A.provider];
+}
+/** «Claude (Anthropic)» o «Claude (Anthropic) (y, si falla, Gemini)», para los avisos. */
+function aiNames() {
+  const [first, ...rest] = aiChain().map(p => ai.PROVIDERS[p]?.name || p);
+  return rest.length ? `${first} (y, si falla o tarda, ${rest.join(' o ')})` : first;
+}
+/** Un servicio concreto. La clave se descifra justo antes de usarla y no se guarda descifrada. */
+const aiOne = async (p, key = null) => { const A = aiConf(); return { provider: p, key: key ?? await vault.unseal(A.keys[p], p), model: provModel(A, p), url: A.url }; };
+/** Opciones para llamar a la IA: el principal y, detrás, sus respaldos. */
+const aiOptions = async () => {
+  const A = aiConf(), chain = [];
+  for (const p of aiChain()) chain.push(await aiOne(p));
+  return { ...chain[0], chain, wait: (A.wait || 60) * 1000, knownGenres: genreOptions(),
+    onSwitch: (from, to, why) => toast(`${from} ha fallado (${why}). Se sigue con ${to}.`, 7000) };
 };
+/** Lista de servicios en uso (principal y respaldos), para reordenarlos o quitarlos. */
+function aiChainHTML(A) {
+  const order = A.order.filter(p => ai.PROVIDERS[p]);
+  if (!order.length) return '';
+  const wait = A.wait || 60;
+  return `<div class="sub-panel ai-chain"><b>Servicios en uso</b>
+    <small>${order.length > 1 ? 'Se usa el primero. Si falla o no contesta a tiempo, se pasa al siguiente (y el que ha fallado se deja para el final unos minutos). Si uno tarda y se pasa al siguiente, el primero puede cobrar la petición igualmente.' : 'Para tener un respaldo por si este falla o tarda, elige otro servicio arriba, pega su clave y guarda.'}</small>
+    <ol class="ai-order">${order.map((p, i) => `<li><span class="ai-order-n">${i + 1}</span><span class="ai-order-t"><b>${esc(ai.PROVIDERS[p].name)}</b><small>${i ? 'Respaldo' : 'Principal'} · ${esc(provModel(A, p) || 'sin modelo')}${provReady(A, p) ? '' : ' · le falta la clave o el modelo'}</small></span>
+      <button type="button" class="icon-btn" data-act="ai-move" data-p="${p}" data-d="-1" ${i ? '' : 'disabled'} aria-label="Subir ${esc(ai.PROVIDERS[p].name)}" title="Subir">${icon('up')}</button>
+      <button type="button" class="icon-btn flip" data-act="ai-move" data-p="${p}" data-d="1" ${i < order.length - 1 ? '' : 'disabled'} aria-label="Bajar ${esc(ai.PROVIDERS[p].name)}" title="Bajar">${icon('up')}</button>
+      <button type="button" class="icon-btn" data-act="ai-drop" data-p="${p}" aria-label="Dejar de usar ${esc(ai.PROVIDERS[p].name)}" title="Dejar de usar (la clave se conserva)">${icon('x')}</button></li>`).join('')}</ol>
+    ${order.length > 1 ? `<label class="field">${icon('sync')}<select data-ai-wait aria-label="Tiempo máximo de espera">${AI_WAITS.map(w => `<option value="${w}" ${w === wait ? 'selected' : ''}>Pasar al siguiente si tarda más de ${w} s</option>`).join('')}</select></label>` : ''}</div>`;
+}
 /** ¿Está todo listo para usar la IA? (sin descifrar la clave) */
-const aiIsReady = () => { const A = aiConf(); return !ai.missing({ provider: A.provider, key: A.keys[A.provider] ? 'x' : '', model: A.models[A.provider] || (A.provider === 'anthropic' ? ai.DEFAULT_MODEL : ''), url: A.url }); };
+const aiIsReady = () => { const A = aiConf(); return aiChain().some(p => provReady(A, p)); };
 /** Cifra las claves que quedasen sin cifrar de versiones anteriores. */
 async function sealAiKeys() {
   const A = aiConf();
@@ -1816,6 +1859,92 @@ async function findTitles(tracks, { write = true, review = false } = {}) {
   const files = changed.map(x => S.tracks.get(x.id) || x).filter(x => fileOutdated(x) && cloud.canWriteFile(x));
   if (files.length && write) await writeFiles(files);
   return changed;
+}
+
+// ------------------------------------------------- corregir artistas (sin IA)
+let artistQ = '', artistGroups = [];
+const INVISIBLE = /[​-‍⁠﻿­]/;
+/** Lo que no se ve de un nombre: caracteres invisibles o espacios de más. */
+const oddName = n => (INVISIBLE.test(n) ? 'tiene caracteres invisibles' : /^\s|\s$|\s{2,}/.test(n) ? 'tiene espacios de más' : '');
+const tidyName = n => n.replace(new RegExp(INVISIBLE.source, 'g'), '').replace(/\s+/g, ' ').trim();
+function artistRows(list) {
+  const f = AR.fold(artistQ), hits = f ? list.filter(a => AR.fold(a.name).includes(f)) : list, shown = hits.slice(0, 80);
+  return shown.map(a => `<div class="art-row"><span class="art-name"><b>${esc(a.name)}</b><small>${plural(a.count, 'canción', 'canciones')}${oddName(a.name) ? ` · <span class="warn">${oddName(a.name)}</span>` : ''}</small></span>
+      <button class="btn sm" data-act="artist-rename" data-name="${esc(a.name)}">Renombrar</button><button class="btn sm ghost danger" data-act="artist-remove" data-name="${esc(a.name)}">Quitar</button></div>`).join('')
+    + (hits.length > shown.length ? `<small class="muted">Y ${hits.length - shown.length} más: escribe para buscar.</small>` : hits.length ? '' : '<small class="muted">Ningún artista coincide.</small>');
+}
+/** Hoja «Corregir artistas»: posibles erratas, buscador y, para cada artista, renombrar o quitar. */
+function artistsSheet() {
+  const list = AR.index(everyTrack()).sort((a, b) => collator.compare(a.name, b.name));
+  artistGroups = AR.typos(list);
+  openSheet(`<div class="dlg art-dlg"><h3>Corregir artistas</h3>
+    <p>Lo que cambies se aplica a todas las canciones del artista, se escribe en los archivos y se sube a la nube. Escribir el nombre de otro artista que ya tienes los une.</p>
+    ${artistGroups.length ? `<h4 class="art-h">${icon('spark')}Posibles erratas</h4><div class="art-typos">${artistGroups.slice(0, 30).map((g, i) => `<div class="art-typo">
+        <span>${g.names.map(n => `<b>${esc(n.name)}</b> <small>(${n.count})${oddName(n.name) ? ` <span class="warn">${oddName(n.name)}</span>` : ''}</small>`).join('<span class="muted"> · </span>')}</span>
+        <button class="btn sm primary" data-act="artist-unify" data-g="${i}">Unificar como «${esc(tidyName(g.keep))}»</button></div>`).join('')}</div>
+      <small class="muted">Son sugerencias por parecido (tildes, mayúsculas, signos o una letra). Si son artistas distintos, no hagas nada.</small>` : ''}
+    <label class="field">${icon('search')}<input id="art-q" type="search" placeholder="Buscar entre ${plural(list.length, 'artista', 'artistas')}" value="${esc(artistQ)}" autocomplete="off"></label>
+    <div class="art-list" id="art-list">${artistRows(list)}</div>
+    <div class="actions"><button class="btn ghost" data-x>Cerrar</button></div></div>`, e => { if (e.target.closest('[data-x]')) sheet.close(); });
+  const q = $('#art-q', sheet);
+  q.oninput = () => { artistQ = q.value; setHTML($('#art-list', sheet), artistRows(list)); };
+}
+/**
+ * Aplica cambios de artista a toda la biblioteca: [['rename', de, a] | ['remove', nombre]], uno tras
+ * otro. Los archivos se escriben y suben una sola vez al final.
+ */
+async function applyArtists(ops) {
+  const touched = new Map();
+  let only = 0;
+  for (const op of ops) {
+    let pairs;
+    if (op[0] === 'rename') pairs = AR.planRename(everyTrack(), op[1], op[2]);
+    else { const r = AR.planRemove(everyTrack(), op[1]); pairs = r.pairs; only += r.only.length; }
+    await setEdits(pairs);
+    for (const [t] of pairs) touched.set(t.id, t);
+  }
+  emit('library');
+  if (P.current && touched.has(P.current.id)) { renderMini(); renderNow(); }
+  const files = [...touched.values()].map(t => S.tracks.get(t.id) || t).filter(x => fileOutdated(x) && cloud.canWriteFile(x));
+  if (files.length) await writeFiles(files);
+  return { count: touched.size, only };
+}
+async function renameArtist(name, back) {
+  const n = AR.planRename(everyTrack(), name, '\u0000').length;
+  const to = await ask({ title: `Renombrar «${tidyName(name)}»`, text: `Se cambia en ${plural(n, 'canción', 'canciones')}. Si escribes el nombre de otro artista que ya tienes, se unen.`, value: tidyName(name), ok: 'Renombrar' });
+  if (to && to !== name) {
+    const joined = AR.index(everyTrack()).some(a => a.name === to);
+    const r = await applyArtists([['rename', name, to]]);
+    toast(`${joined ? `Unido con «${to}»` : `Renombrado como «${to}»`} en ${plural(r.count, 'canción', 'canciones')}`, 6000);
+    if (!back && location.hash.startsWith('#/artista/')) return go(`#/artista/${enc(to)}`);
+  }
+  if (back) artistsSheet(); else refresh();
+}
+async function removeArtist(name, back) {
+  const { pairs, only } = AR.planRemove(everyTrack(), name);
+  if (!pairs.length) {
+    toast(`«${tidyName(name)}» es el único artista de ${plural(only.length, 'su canción', 'sus canciones')}: quitarlo las dejaría sin artista. Si es una errata, renómbralo.`, 8000);
+    return back ? artistsSheet() : undefined;
+  }
+  const ok = await confirmDlg(`¿Quitar «${tidyName(name)}»?`, `Se quita de ${plural(pairs.length, 'canción', 'canciones')} (el resto de sus artistas se quedan)${only.length ? `. En ${plural(only.length, 'otra', 'otras')} es el único artista y no se quita: si es una errata, renómbralo` : ''}. Se escribe en los archivos y se sube a la nube.`, 'Quitar');
+  if (ok) {
+    const r = await applyArtists([['remove', name]]);
+    toast(`«${tidyName(name)}» quitado de ${plural(r.count, 'canción', 'canciones')}`, 6000);
+    if (!back && location.hash.startsWith('#/artista/') && !allTracks().some(t => artistsOf(t).includes(name) || albumArtistOf(t) === name)) return go('#/biblioteca/artistas');
+  }
+  if (back) artistsSheet(); else refresh();
+}
+async function unifyArtists(i) {
+  const g = artistGroups[i];
+  if (!g) return;
+  const keep = tidyName(g.keep), others = g.names.map(n => n.name).filter(n => n !== keep);
+  const n = new Set(others.flatMap(o => AR.planRename(everyTrack(), o, keep).map(([t]) => t.id))).size;
+  const ok = await confirmDlg(`¿Unificar como «${keep}»?`, `${others.map(o => `«${o}»`).join(', ')} ${others.length > 1 ? 'pasan' : 'pasa'} a ser «${keep}» en ${plural(n, 'canción', 'canciones')}. Se escribe en los archivos y se sube a la nube.`, 'Unificar');
+  if (ok) {
+    const r = await applyArtists(others.map(o => ['rename', o, keep]));
+    toast(`Unificado como «${keep}» en ${plural(r.count, 'canción', 'canciones')}`, 6000);
+  }
+  artistsSheet();
 }
 
 /** Enseña los títulos que se cambiarían («antes → después») para elegir cuáles. Devuelve los elegidos o null. */
@@ -2371,12 +2500,19 @@ const ACTIONS = {
     refresh();
   },
   async 'bucket-default'(el) { await cloud.setUploadTarget(el.dataset.bid); refresh(); },
-  async 'ai-forget'() { const A = aiConf(); delete A.keys[A.provider]; await saveKV('settings', false); refresh(); },
+  async 'ai-forget'() { const A = aiConf(); delete A.keys[A.provider]; A.order = A.order.filter(p => p !== A.provider); ai.resetDown(); await saveKV('settings', false); refresh(); },
+  async 'ai-drop'(el) { const A = aiConf(); A.order = A.order.filter(p => p !== el.dataset.p); ai.resetDown(); await saveKV('settings', false); refresh(); },
+  async 'ai-move'(el) {
+    const A = aiConf(), i = A.order.indexOf(el.dataset.p), j = i + +el.dataset.d;
+    if (i < 0 || j < 0 || j >= A.order.length) return;
+    [A.order[i], A.order[j]] = [A.order[j], A.order[i]];
+    ai.resetDown(); await saveKV('settings', false); refresh();
+  },
   async 'ai-models'(el) {
     const form = el.closest('form'), A = aiConf();
     const note = toast('Consultando los modelos disponibles…', 0);
     try {
-      const cfg = { ...(await aiOptions(form.key.value.trim() || null)), url: form.url?.value.trim() || A.url };
+      const cfg = { ...(await aiOne(A.provider, form.key.value.trim() || null)), url: form.url?.value.trim() || A.url };
       const list = await ai.listModels(cfg);
       (A.lists ||= {})[A.provider] = list.slice(0, 300);
       await saveKV('settings', false);
@@ -2493,7 +2629,7 @@ const ACTIONS = {
   async 'ai-covers'() {
     if (!devOn()) return;
     const list = everyTrack().filter(needsCover);
-    const A = aiConf(), service = ai.PROVIDERS[A.provider].name;
+    const service = aiNames();
     if (!list.length || !(await confirmDlg(`¿Buscar la portada de ${plural(list.length, 'canción', 'canciones')}?`,
       `Se enviarán el título, los artistas, el álbum y el año de cada canción a ${service} con tu clave (puede tener un coste en tu cuenta), y el nombre del disco y del artista a Apple (iTunes), a YouTube Music (a través de Piped) y a MusicBrainz para descargar la portada. Si no hay portada del disco, se usa una del mismo álbum o artista, o se genera una. Se escriben en los archivos y se suben a la nube.`, 'Buscar portadas'))) return;
     findCovers(list);
@@ -2502,17 +2638,21 @@ const ACTIONS = {
     if (!devOn()) return;
     const n = [everyTrack().filter(titlePending).length, everyTrack().filter(albumPending).length, everyTrack().filter(needsCover).length, everyTrack().filter(needsTags).length];
     if (!n.some(Boolean)) return;
-    const A = aiConf(), service = ai.PROVIDERS[A.provider].name;
+    const service = aiNames();
     const text = `Se hace en cuatro pasos, cada uno con lo que dejó el anterior: ${[n[0] && `títulos de ${plural(n[0], 'canción', 'canciones')} sin revisar`, n[1] && `álbum de ${n[1]}`, n[2] && `portada de ${n[2]}`, n[3] && `géneros y lo que transmite de ${n[3]}`].filter(Boolean).join(', ')} (el número puede cambiar al ir completándose). Títulos, álbumes y portadas se buscan primero en Apple (iTunes), YouTube Music y MusicBrainz, sin IA; a ${service} solo van las que no aparecen y el etiquetado, con tu clave (puede tener un coste en tu cuenta). Al final todo se escribe en los archivos y se sube a la nube.`;
     const pick = n[0]
       ? await choiceDlg('¿Completar lo que falta?', `${text} Puedes revisar los títulos antes de que se cambien.`, [['review', 'Revisar los títulos'], ['direct', 'Completar sin revisar', true]])
       : (await confirmDlg('¿Completar lo que falta?', text, 'Completar')) && 'direct';
     if (pick) completeAll({ review: pick === 'review' });
   },
+  'artists-fix'() { if (devOn()) { artistQ = ''; artistsSheet(); } },
+  'artist-rename'(el) { if (devOn()) renameArtist(el.dataset.name, !!el.closest('#sheet')); },
+  'artist-remove'(el) { if (devOn()) removeArtist(el.dataset.name, !!el.closest('#sheet')); },
+  'artist-unify'(el) { if (devOn()) unifyArtists(+el.dataset.g); },
   async 'ai-titles'() {
     if (!devOn()) return;
     const list = everyTrack().filter(titlePending);
-    const A = aiConf(), service = ai.PROVIDERS[A.provider].name;
+    const service = aiNames();
     if (!list.length) return;
     const pick = await choiceDlg(`¿Corregir el título de ${plural(list.length, 'canción', 'canciones')}?`,
       `Se quita lo que sobra (números de pista, «(Official Video)», webs, el artista repetido…) y se busca la ortografía oficial en Apple (iTunes) y MusicBrainz. Solo las que no aparezcan van a ${service} con tu clave (puede tener un coste en tu cuenta), y lo que proponga se comprueba en esos catálogos. Si no hay título oficial, se arreglan los que están todo en mayúsculas o minúsculas. Los cambios se escriben en los archivos y se suben a la nube.`,
@@ -2522,7 +2662,7 @@ const ACTIONS = {
   async 'ai-albums'() {
     if (!devOn()) return;
     const list = everyTrack().filter(albumPending);
-    const A = aiConf(), service = ai.PROVIDERS[A.provider].name;
+    const service = aiNames();
     if (!list.length || !(await confirmDlg(`¿Buscar el álbum de ${plural(list.length, 'canción', 'canciones')}?`,
       `Primero se busca cada canción, por su título y artista, en Apple (iTunes) y MusicBrainz. Solo las que no aparezcan se envían a ${service} con tu clave (puede tener un coste en tu cuenta), y lo que proponga se comprueba en esos catálogos antes de ponerlo. Los álbumes se escriben en los archivos y se suben a la nube.`, 'Buscar álbumes'))) return;
     findAlbums(list);
@@ -2530,9 +2670,9 @@ const ACTIONS = {
   async 'ai-tag-all'() {
     if (!devOn()) return;
     const list = everyTrack().filter(needsTags);
-    const A = aiConf(), o = { provider: A.provider, model: A.models[A.provider] || (A.provider === 'anthropic' ? ai.DEFAULT_MODEL : '') }, service = ai.PROVIDERS[o.provider].name;
+    const service = aiNames();
     if (!list.length || !(await confirmDlg(`¿Etiquetar ${plural(list.length, 'canción', 'canciones')} con IA?`,
-      `Se enviarán el título, los artistas, el álbum y el año de cada canción a ${service} con tu clave (modelo ${o.model}). Puede tener un coste que se carga a tu cuenta de ese servicio.`, 'Etiquetar'))) return;
+      `Se enviarán el título, los artistas, el álbum y el año de cada canción a ${service} con tu clave. Puede tener un coste que se carga a tu cuenta de ese servicio.`, 'Etiquetar'))) return;
     tagMany(list);
   },
   async 'account-sync'() {
@@ -2593,8 +2733,11 @@ document.addEventListener('submit', async e => {
     if (form.key.value.trim()) A.keys[A.provider] = await vault.seal(form.key.value.trim(), A.provider);
     A.models[A.provider] = form.model.value.trim();
     if (form.url) A.url = form.url.value.trim();
+    const added = !A.order.includes(A.provider) && provReady(A, A.provider);
+    if (added) A.order.push(A.provider);
+    ai.resetDown();
     await saveKV('settings', false);
-    toast('Configuración de IA guardada');
+    toast(added && A.order.length > 1 ? `Guardado. ${ai.PROVIDERS[A.provider].name} queda como respaldo n.º ${A.order.length - 1}` : 'Configuración de IA guardada');
     refresh();
   }
   if (kind === 'preset-add') {
@@ -3055,6 +3198,7 @@ document.addEventListener('change', async e => {
     if (spk === 'on' || spk === 'mode') refresh();
     return;
   }
+  if (e.target.matches?.('[data-ai-wait]')) { aiConf().wait = +e.target.value; await saveKV('settings', false); return toast(`Se pasará al siguiente servicio si uno tarda más de ${e.target.value} s`); }
   if (e.target.matches?.('[data-ai-provider]')) { e.target.form.dataset.sent = '1'; aiConf().provider = e.target.value; await saveKV('settings', false); return refresh(); }
   const key = e.target.dataset?.toggle;
   if (!key) return;

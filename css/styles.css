@@ -449,6 +449,33 @@ table.data td:last-child { text-align: right; color: var(--muted); white-space: 
 .lib-h { margin: 18px 0 12px; }
 .lib-sub { margin: 18px 0 8px; font-size: 12.5px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
 .dlg.filters { max-height: 82vh; overflow: hidden auto; gap: 6px; }
+/* Corregir artistas */
+.dlg.art-dlg { max-height: 82vh; gap: 10px; overflow: hidden; }
+.dlg.art-dlg > :not(.art-list) { flex: none; }
+.art-h { display: flex; align-items: center; gap: 6px; font-size: 14px; margin: 4px 0 0; }
+.art-h .ic { width: 16px; height: 16px; color: var(--accent); }
+.art-typos { display: flex; flex-direction: column; gap: 6px; max-height: 32vh; overflow: hidden auto; overscroll-behavior: contain; }
+.art-typo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); flex: none; }
+.art-typo > span { min-width: 0; overflow-wrap: anywhere; }
+.art-typo small, .art-name small { color: var(--muted); }
+.art-list { display: flex; flex-direction: column; overflow: hidden auto; flex: 1 1 auto; min-height: 150px; margin: 0 -6px; padding: 0 6px; overscroll-behavior: contain; }
+.art-row { display: flex; align-items: center; gap: 6px; padding: 8px 2px; border-bottom: 1px solid var(--line, rgba(127,127,127,.15)); }
+.art-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.art-name b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.art-name small { font-size: 12px; }
+.art-dev { margin-top: 10px; gap: 6px; }
+.art-dev .ic { width: 16px; height: 16px; }
+/* Servicios de IA en uso: principal y respaldos */
+.ai-order { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ai-order li { display: flex; align-items: center; gap: 4px; padding: 4px 0; }
+.ai-order-n { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--surface); font-size: 12px; font-weight: 700; margin-right: 6px; }
+.ai-order li:first-child .ai-order-n { background: var(--accent); color: #fff; }
+.ai-order-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ai-order-t small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.ai-order .icon-btn { width: 36px; height: 36px; }
+.ai-order .icon-btn[disabled] { opacity: .3; pointer-events: none; }
+.icon-btn.flip .ic { transform: rotate(180deg); }
+.ai-chain .field { margin-top: 4px; }
 /* Revisión de títulos: antes → después */
 .dlg.tfix-dlg { max-height: 86vh; gap: 10px; }
 .dlg .tfix-all { justify-content: flex-start; gap: 6px; }
