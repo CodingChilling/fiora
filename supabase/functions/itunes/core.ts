@@ -133,11 +133,14 @@ const mbCredit = (v: unknown) => (Array.isArray(v) ? v.slice(0, 10).map(c => {
   const x = (c || {}) as Record<string, unknown>, a = (x.artist || {}) as Record<string, unknown>;
   return { name: text(x.name), artist: { name: text(a.name) } };
 }).filter(c => c.name || c.artist.name) : []);
-const mbGroup = (v: unknown) => {
+type MbGroup = { id?: string; title?: string; 'primary-type'?: string; 'secondary-types': string[] };
+const mbGroup = (v: unknown): MbGroup => {
   const g = (v || {}) as Record<string, unknown>;
-  const out: Record<string, unknown> = { id: typeof g.id === 'string' && MBID.test(g.id) ? g.id : undefined, title: text(g.title), 'primary-type': mbType(g['primary-type']),
-    'secondary-types': Array.isArray(g['secondary-types']) ? g['secondary-types'].slice(0, 6).map(mbType).filter(Boolean) : [] };
-  for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+  const out: MbGroup = { 'secondary-types': Array.isArray(g['secondary-types']) ? g['secondary-types'].slice(0, 6).map(mbType).filter((x): x is string => !!x) : [] };
+  if (typeof g.id === 'string' && MBID.test(g.id)) out.id = g.id;
+  const title = text(g.title), type = mbType(g['primary-type']);
+  if (title) out.title = title;
+  if (type) out['primary-type'] = type;
   return out;
 };
 const score = (v: unknown) => (typeof v === 'number' && v >= 0 && v <= 100 ? v : undefined);
