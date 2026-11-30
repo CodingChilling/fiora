@@ -232,15 +232,16 @@ function need(cfg) {
  * `cfg.wait` ms, al siguiente. El último espera hasta el tiempo máximo normal. Devuelve el JSON.
  * `cfg.onSwitch(de, a, motivo)` avisa de cada cambio.
  */
-async function ask(cfg, user, task, validate) {
-  const ready = chainOf(cfg).filter(c => !missing(c)), now = Date.now();
+async function ask(cfg, user, task, count, validate) {
+  const ready = chainOf(cfg).filter(c => c.keyError || !missing(c)), now = Date.now();
   const list = [...ready.filter(c => !(down.get(idOf(c)) > now)), ...ready.filter(c => down.get(idOf(c)) > now)];
   let lastErr;
   for (let k = 0; k < list.length; k++) {
     const c = list[k], last = k === list.length - 1;
     try {
+      if (c.keyError) throw c.keyError;
       const out = parseJson(await askOne({ ...c, ms: last ? timeoutMs : Math.min(cfg.wait || timeoutMs, timeoutMs) }, user, task));
-      if (validate && !validate(out)) throw new Error('La respuesta de la IA no incluye todos los títulos solicitados');
+      if (!validSongs(out, count, validate)) throw new Error('La respuesta de la IA debe incluir un resultado válido para cada canción');
       down.delete(idOf(c));
       return out;
     } catch (e) {
@@ -310,33 +311,35 @@ function parseJson(text) {
   throw new Error('La respuesta de la IA no se pudo interpretar');
 }
 
+function validSongs(out, count, validate) {
+  return Array.isArray(out?.songs) && out.songs.length === count && new Set(out.songs.map(s => s?.i)).size === count &&
+    out.songs.every(s => Number.isInteger(s?.i) && s.i >= 0 && s.i < count && validate(s));
+}
+const nonempty = s => typeof s === 'string' && s.trim().length > 0;
+const moodName = s => s.trim().toLowerCase();
+
 /**
  * Etiqueta un grupo de canciones (como mucho BATCH por llamada).
  * `cfg`: {provider, key, model, url, knownGenres}.
- * Devuelve un array alineado con `tracks`: {genres, moods} o null si no hubo respuesta para esa canción.
+ * Devuelve un array alineado con `tracks`: {genres, moods}. Ambas listas pueden estar vacías.
  */
 export async function tagTracks(tracks, cfg) {
   need(cfg);
   const songs = tracks.map((t, i) => ({ i, titulo: t.title, artistas: t.artists || [t.artist], album: t.album || '', anio: t.year || null, genero_del_archivo: (t.genres || []).join(', ') }));
   const user = JSON.stringify({ generos_ya_usados: (cfg.knownGenres || []).slice(0, 200), canciones: songs });
-  const parsed = await ask(cfg, user, TAGS);
+  const parsed = await ask(cfg, user, TAGS, songs.length, s =>
+    Array.isArray(s.genres) && s.genres.every(nonempty) && Array.isArray(s.moods) && s.moods.every(m => typeof m === 'string' && MOODS.includes(moodName(m))));
 
   const out = tracks.map(() => null);
-  for (const s of parsed.songs || []) {
-    if (!Number.isInteger(s.i) || s.i < 0 || s.i >= tracks.length) continue;
+  for (const s of parsed.songs) {
     out[s.i] = {
-      genres: [...new Set((s.genres || []).map(g => String(g).trim()).filter(Boolean))].slice(0, 4),
-      moods: [...new Set((s.moods || []).map(m => String(m).toLowerCase()).filter(m => MOODS.includes(m)))].slice(0, 4),
+      genres: [...new Set(s.genres.map(g => g.trim()))].slice(0, 4),
+      moods: [...new Set(s.moods.map(moodName))].slice(0, 4),
     };
   }
   return out;
 }
 
-/**
- * Identifica el lanzamiento (álbum o single) de cada canción para buscar su portada, con el mismo
- * proveedor, clave y modelo que los géneros. Devuelve un array alineado con `tracks`:
- * {album, artist, year} o null si la IA no la reconoce.
- */
 /**
  * Título oficial que propone la IA para canciones que los catálogos no reconocen: [{title, artist}|null].
  * Hay que comprobarlo después en un catálogo; aquí no se acepta nada.
@@ -344,24 +347,20 @@ export async function tagTracks(tracks, cfg) {
 export async function identifyTitles(tracks, cfg) {
   need(cfg);
   const songs = tracks.map((t, i) => ({ i, titulo: t.title, artistas: t.artists || [t.artist], album: t.album || '', pista: t.trackNo || null, anio: t.year || null }));
-  const parsed = await ask(cfg, JSON.stringify({ canciones: songs }), TITLES, out =>
-    Array.isArray(out?.songs) && out.songs.length === songs.length && new Set(out.songs.map(s => s?.i)).size === songs.length &&
-    out.songs.every(s => s && Number.isInteger(s.i) && s.i >= 0 && s.i < songs.length && typeof s.known === 'boolean' &&
-      (!s.known || (typeof s.title === 'string' && s.title.trim() && typeof s.artist === 'string'))));
+  const parsed = await ask(cfg, JSON.stringify({ canciones: songs }), TITLES, songs.length, s =>
+    typeof s.known === 'boolean' && (!s.known || (nonempty(s.title) && typeof s.artist === 'string')));
   const out = tracks.map(() => null);
   for (const s of parsed.songs) if (s.known) out[s.i] = { title: s.title.trim(), artist: s.artist.trim() };
   return out;
 }
 
+/** Identifica el lanzamiento de cada canción. Devuelve {album, artist, year} o null si no se reconoce. */
 export async function identifyReleases(tracks, cfg) {
   need(cfg);
   const songs = tracks.map((t, i) => ({ i, titulo: t.title, artistas: t.artists || [t.artist], album: t.album || '', anio: t.year || null }));
-  const parsed = await ask(cfg, JSON.stringify({ canciones: songs }), RELEASES);
+  const parsed = await ask(cfg, JSON.stringify({ canciones: songs }), RELEASES, songs.length, s =>
+    typeof s.known === 'boolean' && (!s.known || (nonempty(s.album) && nonempty(s.artist))));
   const out = tracks.map(() => null);
-  for (const s of parsed.songs || []) {
-    if (!Number.isInteger(s.i) || s.i < 0 || s.i >= tracks.length || !s.known) continue;
-    const album = String(s.album || '').trim(), artist = String(s.artist || '').trim();
-    if (album && artist) out[s.i] = { album, artist, year: Number.isInteger(s.year) && s.year > 0 ? s.year : 0 };
-  }
+  for (const s of parsed.songs) if (s.known) out[s.i] = { album: s.album.trim(), artist: s.artist.trim(), year: Number.isInteger(s.year) && s.year > 0 ? s.year : 0 };
   return out;
 }

@@ -47,20 +47,24 @@ const FILES = {
   const answer = (route, who) => {
     const body = JSON.parse(route.request().postData() || '{}');
     const songs = JSON.parse(body.messages.find(m => m.role === 'user').content).canciones;
-    json(route, { choices: [{ message: { content: JSON.stringify({ songs: songs.map(s => ({ i: s.i, genres: [who === 'custom' ? 'Género A' : 'Género B'], moods: ['alegre'] })) }) }, finish_reason: 'stop' }] });
+    const out = mode[who] === 'incomplete' ? songs.slice(0, -1) : songs;
+    const known = mode[who] !== 'unrecognized';
+    return json(route, { choices: [{ message: { content: JSON.stringify({ songs: out.map(s => ({
+      i: s.i, genres: known ? [who === 'custom' ? 'Género A' : 'Género B'] : [], moods: known ? ['alegre'] : [],
+    })) }) }, finish_reason: 'stop' }] });
   };
   const serve = who => async route => {
     calls.push(who);
-    if (mode[who] === 'error') return json(route, { error: { message: `${who} caído` } }, 500);
+    if (mode[who] === 'error' || (mode[who] === 'second-error' && calls.length > 1)) return json(route, { error: { message: `${who} caído` } }, 500);
     if (mode[who] === 'slow') await new Promise(r => setTimeout(r, 8000));
-    answer(route, who);
+    return answer(route, who).catch(() => {});
   };
   await ctx.route(AI + '/**', serve('custom'));
   await ctx.route('https://api.openai.com/**', serve('openai'));
   const page = await ctx.newPage();
   page.on('pageerror', e => errs.push(e.message));
   const until = async (fn, arg, ms = 30000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await page.evaluate(fn, arg).catch(() => false)) return true; await page.waitForTimeout(200); } return false; };
-  const allSaved = () => until(async () => { const st = await import('./js/store.js'); return [...st.S.tracks.values()].every(t => !st.fileOutdated(t)); }, null, 60000);
+  const cloudSaved = () => until(async () => { const st = await import('./js/store.js'); return [...st.S.tracks.values()].every(t => !t.cloudName || !st.fileOutdated(t)); }, null, 60000);
   const tagsOf = async name => {
     const obj = await (await fetch(OWNER_PAR + encodeURIComponent(name))).arrayBuffer();
     const f = path.join(TMP, 'subido-' + name); fs.writeFileSync(f, Buffer.from(obj));
@@ -85,9 +89,14 @@ const FILES = {
   await page.waitForSelector('[data-act="oci-forget"]', { timeout: 15000 });
   await page.evaluate(async () => { const { S, saveKV } = await import('./js/store.js'); S.settings.dev = true; await saveKV('settings', false); });
   const genres = () => page.evaluate(async () => [...(await import('./js/store.js')).S.tracks.values()].map(t => (t.genres || []).join()).sort().join('|'));
-  const untag = async () => {
-    await allSaved();
-    await page.evaluate(async () => { const st = await import('./js/store.js'); await st.setEdits([...st.S.tracks.values()].map(t => [t, { genres: [], moods: [], aiTagged: false }])); document.querySelector('#toasts').innerHTML = ''; });
+  const untag = async (resetCooldown = true) => {
+    await dismiss();
+    await page.evaluate(async reset => {
+      const st = await import('./js/store.js');
+      await st.setEdits([...st.S.tracks.values()].map(t => [t, { genres: [], moods: [], aiTagged: false }]));
+      if (reset) (await import('./js/ai.js')).resetDown();
+      document.querySelector('#toasts').innerHTML = '';
+    }, resetCooldown);
   };
   // Al quitar las etiquetas para repetir, la app ofrece escribir los archivos: aquí no hace falta.
   const dismiss = async () => {
@@ -135,25 +144,49 @@ const FILES = {
   check(await genres() === 'Género B|Género B|Género B' && calls.join() === 'custom,openai', `   El principal falla (500) y responde el respaldo (${calls.join(' → ')})`);
   check(/ha fallado \(.*\)\. Se sigue con OpenAI/.test(r.toasts), '   Se avisa del cambio');
   // --- el que ha fallado se deja para el final un rato
-  await untag(); mode.custom = 'ok'; calls.length = 0;
+  await untag(false); mode.custom = 'ok'; calls.length = 0;
   r = await tagAll();
   check(calls.join() === 'openai' && await genres() === 'Género B|Género B|Género B', `4. Recién fallado, el principal se deja para el final unos minutos (${calls.join(' → ')})`);
 
   // --- el principal tarda demasiado
-  await untag(); await page.evaluate(async () => (await import('./js/ai.js')).resetDown());
+  await untag();
   mode.custom = 'slow'; calls.length = 0;
   r = await tagAll();
   check(calls.join() === 'custom,openai' && await genres() === 'Género B|Género B|Género B' && r.ms < 7000, `5. El principal no contesta en 2 s: responde el respaldo (${(r.ms / 1000).toFixed(1)} s en total)`);
   check(/no ha respondido en 2 segundos/.test(r.toasts), '   El aviso dice que no respondió a tiempo');
 
   // --- fallan todos
-  await untag(); await page.evaluate(async () => (await import('./js/ai.js')).resetDown());
+  await untag();
   mode.custom = 'error'; mode.openai = 'error'; calls.length = 0;
   r = await tagAll();
   check(/Ningún servicio de IA ha respondido/.test(r.toasts) && calls.join() === 'custom,openai' && await genres() === '||', `6. Si fallan todos, se dice y no se etiqueta nada («${(r.toasts.split('\n').find(l => /Ningún/.test(l)) || '').trim().slice(0, 90)}»)`);
 
+  // --- una respuesta incompleta no cuenta como «sin reconocer»
+  await untag(); mode.custom = 'incomplete'; mode.openai = 'ok'; calls.length = 0;
+  r = await tagAll();
+  check(/un resultado válido para cada canción/.test(r.toasts) && calls.join() === 'custom,openai' && await genres() === 'Género B|Género B|Género B', '   Una respuesta incompleta hace que se use el respaldo');
+  await untag(); mode.custom = 'unrecognized'; calls.length = 0;
+  r = await tagAll();
+  check(/3 sin nuevas etiquetas/.test(r.toasts) && calls.join() === 'custom' && await page.evaluate(async () => [...(await import('./js/store.js')).S.tracks.values()].every(t => t.aiTagged)), '   Una respuesta completa con listas vacías cuenta como válida');
+
+  await untag(); mode.custom = 'ok'; calls.length = 0;
+  const customKey = await page.evaluate(async () => {
+    const { S, saveKV } = await import('./js/store.js');
+    const key = S.settings.ai.keys.custom;
+    S.settings.ai.keys.custom = { ...key, data: 'AA==' };
+    await saveKV('settings', false);
+    return key;
+  });
+  r = await tagAll();
+  check(/clave guardada no se puede leer/.test(r.toasts) && calls.join() === 'openai' && await genres() === 'Género B|Género B|Género B', '   Una clave ilegible deja paso al respaldo sin llamar al proveedor principal');
+  await page.evaluate(async key => {
+    const { S, saveKV } = await import('./js/store.js');
+    S.settings.ai.keys.custom = key;
+    await saveKV('settings', false);
+  }, customKey);
+
   // --- reordenar y quitar
-  await untag(); await page.evaluate(async () => (await import('./js/ai.js')).resetDown());
+  await untag();
   await page.goto(APP + '#/inicio'); await page.goto(APP + '#/ajustes/desarrollador'); await page.waitForSelector('.ai-order'); await dismiss();
   await page.click('[data-act="ai-move"][data-p="openai"][data-d="-1"]');
   await page.waitForFunction(() => /OpenAI/.test(document.querySelector('.ai-order li')?.innerText || ''));
@@ -169,7 +202,34 @@ const FILES = {
   calls.length = 0;
   r = await tagAll();
   check(calls.join() === 'custom' && await genres() === 'Género A|Género A|Género A' && !/si falla/.test(r.text), '   Con uno solo, como siempre');
-  await allSaved();
+  await untag();
+  await page.selectOption('[data-ai-provider]', 'custom');
+  await page.waitForSelector('[data-form="ai-key"] [name=url]');
+  await page.click('[data-act="ai-drop"][data-p="custom"]');
+  await page.waitForFunction(() => !document.querySelector('.ai-order, [data-act="ai-tag-all"]'));
+  check(await page.evaluate(async () => {
+    const { S } = await import('./js/store.js');
+    return S.settings.ai.order.length === 0 && !!S.settings.ai.keys.custom;
+  }), '   Quitar el último servicio, incluso el que se está editando, desactiva el etiquetado y conserva la clave');
+  await page.click('[data-form="ai-key"] button.primary');
+  await page.waitForSelector('[data-act="ai-tag-all"]:not([disabled])');
+
+  // --- un lote fallido conserva tanto los resultados previos como las etiquetas originales
+  await page.evaluate(async () => {
+    const st = await import('./js/store.js');
+    const real = [...st.S.tracks.values()];
+    await st.setEdits(real.map(t => [t, { genres: t.title === 'Uno' ? ['Jazz'] : [], moods: t.title === 'Dos' ? ['oscura'] : [], aiTagged: t.title === 'Uno', aiTagAttempt: null }]));
+    for (let i = 1; i <= 18; i++) await st.saveTrack({ id: `lote-${i}`, title: `Canción de prueba ${i}`, artist: 'Grupo', fileName: `lote-${i}.mp3`, genres: [], moods: [] });
+  });
+  mode.custom = 'second-error'; calls.length = 0;
+  r = await tagAll();
+  const tracks = await page.evaluate(async () => [...(await import('./js/store.js')).S.tracks.values()]);
+  check(/20 canciones etiquetadas.*Se detuvo/.test(r.toasts) && tracks.filter(t => t.aiTagged).length === 20 && !tracks.find(t => t.id === 'lote-18').aiTagged, '9. Un fallo en el segundo lote conserva las etiquetas del primero y deja pendientes las demás');
+  check(tracks.some(t => t.title === 'Uno' && t.genres.join() === 'Jazz' && t.moods.join() === 'alegre') && tracks.some(t => t.title === 'Dos' && t.genres.join() === 'Género A' && t.moods.join() === 'oscura'), '   Completa el campo que falta y conserva el género o ambiente que ya existe');
+  await page.waitForSelector('#sheet[open] [data-ok]');
+  check(/3 archivos/.test(await page.innerText('#sheet')), '   Ofrece guardar los tres archivos que sí se pudieron etiquetar');
+  await page.click('#sheet [data-ok]');
+  check(await cloudSaved() && (await tagsOf('a.mp3')).genre === 'Jazz' && (await tagsOf('b.mp3')).genre === 'Género A', '   Los archivos guardados conservan sus etiquetas y reciben las nuevas');
 
   check(!errs.length, 'Sin errores de JavaScript' + (errs.length ? `: ${errs.slice(0, 3).join(' | ')}` : ''));
   await b.close();

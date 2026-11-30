@@ -52,8 +52,7 @@ const inLibrary = t => S.tracks.has(t.id);
 // Sin conexión solo se puede escuchar lo descargado en este dispositivo.
 const playable = t => (navigator.onLine ? !!(t.radio || t.hasBlob || t.url || (t.cloudName && cloud.configured())) : !!t.hasBlob);
 const notPlayable = () => (navigator.onLine ? 'Esta canción no está descargada y no hay nube conectada' : 'Sin conexión: esta canción no está descargada en este dispositivo');
-// El modo desarrollador cambia la música del bucket: solo funciona con la clave de API de Oracle
-// guardada en este dispositivo y con permiso sobre algún bucket conectado.
+// El modo desarrollador requiere acceso de escritura a algún bucket Oracle o S3 conectado.
 const devReady = () => cloud.ownedBuckets().length > 0;
 const devOn = () => !!S.settings.dev && devReady();
 
@@ -173,19 +172,19 @@ function rowHTML(t, i, o) {
     ${o.featured?.includes(t.id) ? `<span class="where feat-mark" title="Destacada">${icon('star')}</span>` : ''}
     ${o.notes?.[t.id]?.text ? `<button class="icon-btn note-mark" data-act="pl-note" data-pid="${esc(o.playlist)}" data-tid="${esc(t.id)}" title="${esc(o.notes[t.id].text.slice(0, 120))}" aria-label="Ver la nota">${icon('note')}</button>` : ''}
     ${where}
-    ${o.dup ? (i === 0 ? '<span class="keep-tag">Se conserva</span>' : '<button class="chip" data-act="dup-keep">Conservar</button>') : ''}
+    ${o.dup ? (i === 0 ? '<span class="keep-tag">Preferida</span>' : '<button class="chip" data-act="dup-keep">Preferir</button>') : ''}
     ${!o.dup && !t.radio && inLibrary(t) ? `<button class="icon-btn fav ${isFav(t.id) ? 'on' : ''}" data-act="fav" aria-label="Me gusta">${icon('heart')}</button>` : ''}
     ${o.auto ? `<button class="icon-btn q-promote" data-act="q-promote" aria-label="Añadir «${esc(t.title)}» a tu cola" data-tip="Añadir a tu cola">${icon('plus')}</button>` : ''}
     ${o.dup ? '' : `<span class="dur">${fmt(t.duration)}</span>`}
     <button class="icon-btn" data-act="more" aria-label="Más opciones">${icon('more')}</button>
   </li>`;
 }
-// Detalles de una copia en la lista de repetidas: dónde está, si tiene portada y cuándo se añadió.
+// Datos para distinguir grabaciones y saber qué copias se pueden borrar.
 function copyInfo(t) {
-  const b = t.cloudName && (cloud.buckets().find(x => x.id === t.bucketId) || (!t.bucketId && cloud.buckets()[0]));
+  const b = t.cloudName && cloud.trackBucket(t);
   const where = b ? `nube «${esc(b.name)}»${t.hasBlob ? ' y este dispositivo' : ''}` : t.hasBlob ? 'solo en este dispositivo' : t.url ? 'en línea' : 'sin archivo';
   const date = t.addedAt ? `añadida el ${new Date(t.addedAt).toLocaleDateString('es')}` : '';
-  return [where, t.coverId || t.coverUrl ? 'con portada' : 'sin portada', date, esc(t.album || t.fileName || '')].filter(Boolean).join(' · ');
+  return [where, b && !cloud.canDeleteTrack(t) && 'sin permiso para borrar', esc(t.album || ''), t.duration && fmt(t.duration), esc(t.fileName || ''), t.coverId || t.coverUrl ? 'con portada' : 'sin portada', date].filter(Boolean).join(' · ');
 }
 function rowsChunk(k, from) {
   const { tracks, opts } = getList(k);
@@ -911,10 +910,11 @@ async function viewSettings(sec) {
   const artistTypos = dev ? AR.typos(AR.index(tracks)).length : 0;
   const pendingFiles = dev ? tracks.filter(fileOutdated) : [];
   const writable = pendingFiles.filter(cloud.canWriteFile);
-  const dups = dev ? lib.findDuplicates(dupKeep) : [], extra = dups.reduce((n, g) => n + g.tracks.length - 1, 0);
+  const dups = dev ? lib.findDuplicates(dupKeep) : [];
   const gb = n => (n / 1073741824).toFixed(n > 1073741824 * 10 ? 0 : 2);
   const bks = cloud.buckets(), target = cloud.uploadTarget();
   const O = S.settings.oci, own = cloud.ownedBuckets();
+  const ownOracle = own.filter(b => !cloud.isS3(b));
   const keySteps = `<ol class="steps"><li>En la consola de Oracle Cloud: icono de tu perfil (arriba a la derecha) → <b>Mi perfil</b> → <b>Claves API</b> (<i>API keys</i>) → <b>Agregar clave API</b>.</li>
         <li>Elige <b>Generar par de claves API</b>, pulsa <b>Descargar clave privada</b> y después <b>Agregar</b>.</li>
         <li>Copia el texto de la <b>vista previa del archivo de configuración</b> y pégalo aquí. Luego elige el archivo .pem que has descargado.</li></ol>
@@ -923,10 +923,10 @@ async function viewSettings(sec) {
         <label class="field">${icon('folder')}<input name="pem" type="file" accept=".pem,.key,text/plain" aria-label="Archivo de la clave privada (.pem)" required></label>
         <div class="actions"><button class="btn primary">Guardar y comprobar</button></div></form>`;
   const keyPanel = O
-    ? `<p>Guardada en este dispositivo (huella …${esc(O.fingerprint.slice(-5))}). ${own.length ? `Tiene permiso sobre ${own.map(b => `«${esc(b.name)}»`).join(', ')}: puedes subir, cambiar y compartir su música.` : 'No tiene permiso sobre ninguno de los buckets conectados.'}</p>
-      <div class="actions">${own.length ? `<button class="btn" data-act="oci-purge">${icon('trash')}Borrar los archivos que quedaron vacíos</button>` : `<button class="btn" data-act="oci-recheck">${icon('sync')}Volver a comprobar</button>`}<button class="btn ghost danger" data-act="oci-forget">Quitar clave</button></div>`
-    : `<p>Solo para <b>quien creó el bucket</b>. Permite subir música, cambiar los archivos, compartir y usar el modo desarrollador. Se guarda solo en este dispositivo (nunca en tu cuenta ni en el bucket) y tiene los permisos de tu usuario de Oracle: añádela solo en dispositivos tuyos.</p>
-      ${bks.length ? `<details class="more key-steps"><summary>Añadir la clave de API de Oracle</summary>${keySteps}</details>` : `<p class="muted">Primero conecta tu bucket en <a class="link" href="#/ajustes/nube">Nube</a>.</p>`}`;
+    ? `<p>Guardada en este dispositivo (huella …${esc(O.fingerprint.slice(-5))}). ${ownOracle.length ? `Escritura y borrado comprobados en ${ownOracle.map(b => `«${esc(b.name)}»`).join(', ')}.` : 'Falta comprobar escritura y borrado en un bucket de Oracle conectado.'}</p>
+      <div class="actions"><button class="btn" data-act="oci-recheck">${icon('sync')}Volver a comprobar</button><button class="btn ghost danger" data-act="oci-forget">Quitar clave</button></div>`
+    : `<p>Si usas Oracle, añade aquí la clave de API del usuario con permisos sobre tu bucket. Se guarda en este dispositivo. Si usas S3, los permisos se comprueban con la clave del bucket al conectarlo en Nube.</p>
+      ${bks.some(b => !cloud.isS3(b)) ? `<details class="more key-steps"><summary>Añadir la clave de API de Oracle</summary>${keySteps}</details>` : `<p class="muted">Para añadir una clave de Oracle, conecta primero tu bucket en <a class="link" href="#/ajustes/nube">Nube</a>.</p>`}`;
   const steps = `<ol class="steps"><li>En la consola de Oracle Cloud: <b>Storage → Buckets → Create Bucket</b> (privado).</li>
        <li>Dentro del bucket: <b>Pre-Authenticated Requests → Create</b>. Destino: <b>Bucket</b>; acceso: <b>Permit object reads and writes</b>; marca <b>Enable Object Listing</b>; pon una caducidad lejana.</li>
        <li>Copia la URL que aparece (solo se muestra una vez) y pégala aquí. Es solo para tus dispositivos: <b>no la compartas</b>.</li></ol>`;
@@ -976,7 +976,7 @@ async function viewSettings(sec) {
          const mine = cloud.owns(b), isTarget = !!target && b.id === target.id;
          const g = groups.of(b.id), grp = g?.status === 'ok' ? ` · grupo de ${plural(g.members || 1, 'persona', 'personas')}` : '';
          const kind = cloud.isS3(b) ? (s3.isB2(b) ? 'Backblaze B2' : 'S3') : 'Oracle';
-         return `<li><span class="badge-ic">${icon(mine ? 'cloud' : 'lock')}</span><span class="row-text"><b>${esc(b.name)}</b><small>${plural(n, 'canción', 'canciones')} · ${kind} · ${mine ? 'tuyo' : 'solo lectura'}${grp}${isTarget && own.length > 1 ? ' · las subidas van aquí' : ''}</small></span>
+         return `<li><span class="badge-ic">${icon(mine ? 'cloud' : 'lock')}</span><span class="row-text"><b>${esc(b.name)}</b><small>${plural(n, 'canción', 'canciones')} · ${kind} · ${mine ? (cloud.canDeleteBucket(b) ? 'tuyo · escritura y borrado' : 'tuyo · escritura') : 'solo lectura'}${grp}${isTarget && own.length > 1 ? ' · las subidas van aquí' : ''}</small></span>
            ${mine && !isTarget ? `<button class="chip" data-act="bucket-default" data-bid="${esc(b.id)}">Subir aquí</button>` : ''}
            <button class="icon-btn" data-act="bucket-remove" data-bid="${esc(b.id)}" aria-label="Desconectar ${esc(b.name)}">${icon('x')}</button></li>`;
        }).join('')}</ul>
@@ -1024,18 +1024,18 @@ async function viewSettings(sec) {
   const devSection = `<section class="panel"><h2>Clave de API de Oracle</h2>${keyPanel}</section>
     <section class="panel"><h2>Edición</h2>
       <label class="switch first${devReady() ? '' : ' disabled'}"><input type="checkbox" data-toggle="dev" ${dev ? 'checked' : ''} ${devReady() ? '' : 'disabled'}><span><b>Editar metadatos de las canciones</b>
-        <small>${devReady() ? 'Añade «Editar metadatos» al menú ⋯ de cada canción: portada, título, artistas, álbum, géneros y lo que transmite. Los cambios se guardan en tu cuenta y en los archivos de tus buckets.' : 'Necesita la clave de API de Oracle con permiso sobre un bucket conectado.'}</small></span></label></section>
+        <small>${devReady() ? 'Añade «Editar metadatos» al menú ⋯ de cada canción. Los cambios se guardan en tu cuenta y en los archivos cuando el formato y el acceso lo permiten.' : 'Necesita un bucket de Oracle o S3 con escritura comprobada.'}</small></span></label></section>
+    ${own.some(cloud.canDeleteBucket) ? `<section class="panel"><h2>Limpieza de buckets</h2><p>Busca archivos de audio vacíos en los buckets de Oracle y S3 con permiso de borrado comprobado.</p><div class="actions"><button class="btn" data-act="oci-purge">${icon('trash')}Borrar los archivos de audio vacíos</button></div></section>` : ''}
     ${dev ? `<section class="panel"><h2>Canciones repetidas</h2>
-        <p>${dups.length ? `${plural(dups.length, 'canción tiene', 'canciones tienen')} más de una copia (mismo título y mismos artistas): ${plural(extra, 'copia sobra', 'copias sobran')}.` : 'No hay canciones repetidas en tu biblioteca.'}
-          Borrar una canción en modo desarrollador la elimina también de su bucket.</p>
+        <p>${dups.length ? `Hay ${plural(dups.length, 'grupo', 'grupos')} de canciones con el mismo título y artista. Para borrar en bloque se comprueba el contenido de los archivos.` : 'No hay posibles repetidas en tu biblioteca.'}</p>
         ${dups.length ? `<div class="actions"><a class="btn" href="#/repetidas">${icon('list')}Ver canciones repetidas</a></div>` : ''}</section>
       <section class="panel"><h2>Metadatos en los archivos</h2>
         <p>Al guardar en el editor, los cambios se escriben dentro del archivo (MP3, FLAC y M4A) y, si está en la nube, se sube actualizado. El sonido no cambia.
-          ${writable.length ? `Hay ${plural(writable.length, 'canción', 'canciones')} con cambios que aún no están en su archivo.` : 'Todos los cambios están ya en los archivos.'}
+          ${writable.length ? `Hay ${plural(writable.length, 'canción', 'canciones')} con cambios que aún no están en su archivo.` : 'No hay cambios pendientes en los archivos a los que puedes escribir.'}
           ${pendingFiles.length > writable.length ? `${plural(pendingFiles.length - writable.length, 'canción', 'canciones')} solo ${pendingFiles.length - writable.length === 1 ? 'guarda' : 'guardan'} los cambios en la app (formato OGG, WAV u Opus, música libre o sin acceso al archivo).` : ''}</p>
         ${writable.length ? `<div class="actions"><button class="btn" data-act="write-files">${icon('sync')}Guardar en ${plural(writable.length, 'archivo', 'archivos')}</button></div>` : ''}</section>
       <section class="panel"><h2>Corregir artistas</h2>
-        <p>Renombra un artista o quítalo de las canciones en las que aparece, en toda la biblioteca a la vez: sirve para erratas («Rosalia» y «Rosalía») o para unir dos nombres del mismo artista. Sin IA: solo cambia lo que elijas, y se escribe en los archivos.</p>
+        <p>Renombra un artista o quítalo de sus canciones en toda la biblioteca. Sin IA. Los cambios se guardan también en los archivos compatibles a los que tienes acceso de escritura.</p>
         ${artistTypos ? `<p>${artistTypos === 1 ? 'Hay un posible caso' : `Hay ${artistTypos} posibles casos`} de un mismo artista escrito de varias formas.</p>` : ''}
         <div class="actions"><button class="btn" data-act="artists-fix">${icon('user')}Corregir artistas</button></div></section>
       <section class="panel"><h2>Géneros predefinidos</h2>
@@ -1058,13 +1058,14 @@ async function viewSettings(sec) {
           ${prov.site ? `<small class="muted">La clave se crea en ${prov.site}.${prov.help ? ` ${esc(prov.help)}` : ''}</small>` : '<small class="muted">Vale cualquier servicio con API compatible con la de OpenAI (OpenRouter, Groq, Mistral, un modelo local…), siempre que admita llamadas desde el navegador.</small>'}</form>
         ${aiChainHTML(A)}
         ${aiReady ? `<div class="sub-panel ai-all"><b>Completarlo todo</b><small>${unchecked || untagged || coverless || albumless ? `Corrige los títulos, busca el álbum, después la portada y al final los géneros de las que les falte (${[unchecked && `${unchecked} títulos sin revisar`, albumless && `${albumless} sin álbum`, coverless && `${coverless} sin portada`, untagged && `${untagged} sin etiquetar`].filter(Boolean).join(' · ')}), y lo guarda todo en los archivos.` : 'No falta nada por completar.'}</small>
-          <div class="actions"><button class="btn primary" data-act="ai-all" ${unchecked || untagged || coverless || albumless ? '' : 'disabled'}>${icon('spark')}Completarlo todo con IA</button></div></div>
-          <small class="muted">O cada cosa por separado:</small>
-          <div class="actions" style="margin-top:8px"><button class="btn" data-act="ai-tag-all" ${untagged ? '' : 'disabled'}>${icon('spark')}${untagged ? `Etiquetar ${plural(untagged, 'canción', 'canciones')} sin etiquetar` : 'Todas las canciones están etiquetadas'}</button>
+          <div class="actions"><button class="btn primary" data-act="ai-all" ${!completingAll && (unchecked || untagged || coverless || albumless) ? '' : 'disabled'}>${icon('spark')}${completingAll ? 'Completando…' : 'Completarlo todo con IA'}</button></div></div>
+          <div class="actions" style="margin-top:8px"><button class="btn" data-act="ai-tag-all" ${untagged ? '' : 'disabled'}>${icon('spark')}${untagged ? `Etiquetar ${plural(untagged, 'canción', 'canciones')} sin etiquetar` : 'Todas las canciones están etiquetadas'}</button></div>` : ''}</section>
+      <section class="panel"><h2>Álbumes y portadas</h2>
+        <div class="actions">
           <button class="btn" data-act="ai-covers" ${coverless ? '' : 'disabled'}>${icon('disc')}${coverless ? `Buscar portada de ${plural(coverless, 'canción', 'canciones')} sin portada` : 'No quedan canciones sin portada por buscar'}</button>
           <button class="btn" data-act="ai-albums" ${albumless ? '' : 'disabled'}>${icon('library')}${albumless ? `Buscar álbum de ${plural(albumless, 'canción', 'canciones')} sin álbum` : 'No quedan canciones sin álbum por buscar'}</button></div>
           ${albumTried ? `<small class="muted">${plural(albumTried, 'canción', 'canciones')} sin álbum ya se ${albumTried === 1 ? 'buscó' : 'buscaron'} sin encontrarlo; puedes reintentarlo desde su menú ⋯ → «Buscar álbum».</small>` : ''}
-          <details class="more flat"><summary>Cómo se buscan las portadas</summary><p>Las imágenes salen de YouTube Music (a través de Piped) y de MusicBrainz (Cover Art Archive), gratuitos y sin clave. Apple (iTunes), con la sesión iniciada y a través del proxy del proyecto, solo ayuda a identificar el disco: sus carátulas no se usan. La IA solo ayuda con las que no aparecen. Si el disco no tiene portada, se usa la de otra canción del mismo álbum o artista y, si no, se genera una con el título: ninguna se queda sin portada. Las portadas se escriben en el archivo y se suben a la nube junto con los metadatos.</p></details>` : ''}</section>
+          <details class="more flat"><summary>Cómo se buscan las portadas</summary><p>Las imágenes salen de YouTube Music (a través de Piped) y de MusicBrainz (Cover Art Archive). Si has iniciado sesión, Apple (iTunes) ayuda a identificar el disco. Si has configurado IA, se usa para las canciones que siguen sin identificar. Si no aparece la portada, Fiora usa la de otra canción del mismo álbum o artista, o genera una con el título.</p></details></section>
       <section class="panel"><h2>Títulos de las canciones</h2>
         <p>Quita añadidos del nombre del archivo y contrasta la ortografía con catálogos musicales. Puedes revisar los cambios antes de aplicarlos.</p>
         <div class="actions"><button class="btn" data-act="ai-titles" ${unchecked ? '' : 'disabled'}>${icon('edit')}${unchecked ? `Corregir títulos de ${plural(unchecked, 'canción', 'canciones')} sin revisar` : 'Todos los títulos están revisados'}</button>
@@ -1075,7 +1076,7 @@ async function viewSettings(sec) {
     audio: `${fades.settings().mode === 'cross' ? 'Mezcla cruzada' : 'Una tras otra'} · audio espacial ${spatial.settings().on ? 'activado' : 'desactivado'}`,
     dispositivo: `${plural(offline, 'canción', 'canciones')} sin conexión${est.quota && est.usage > 1e7 ? ` · ${gb(est.usage)} GB usados` : ''}`,
     criatura: habits.prefs().off ? 'Desactivada' : 'Activada',
-    desarrollador: dev ? 'Activado' : devReady() ? 'Desactivado' : 'Necesita la clave de API de Oracle',
+    desarrollador: dev ? 'Activado' : devReady() ? 'Desactivado' : 'Necesita acceso de escritura',
     ayuda: bks.length ? 'Guía del bucket y preguntas frecuentes' : 'Crea y conecta tu bucket paso a paso',
   }[id] }));
   const row = (s, side) => `<a class="set-row" href="#/ajustes/${s.id}" data-sec="${s.id}" ${side && s.id === sec ? 'aria-current="page"' : ''}><span class="set-ic" style="--h:${s.hue}">${icon(s.ic)}</span>
@@ -1199,7 +1200,7 @@ function helpSection({ u, bks, own, O, inCloud, keySteps, bucketForm, s3Form }) 
     body: `<p>Con tu cuenta, la conexión al bucket, tus playlists, favoritos y ajustes te siguen a cualquier dispositivo: solo tendrás que hacer esta guía una vez.</p><div class="actions">${go('#/ajustes/cuenta', u ? 'Ver mi cuenta' : 'Iniciar sesión o crear cuenta')}</div>` };
   const s3b = bks.filter(cloud.isS3), s3ok = s3b.length > 0;
   // Regla CORS de Backblaze con la dirección de esta app ya puesta.
-  const corsRule = JSON.stringify([{ corsRuleName: 'fiora', allowedOrigins: [location.origin], allowedOperations: ['s3_get', 's3_head', 's3_put', 's3_delete'], allowedHeaders: ['*'], exposeHeaders: ['ETag', 'Content-Length', 'Content-Range'], maxAgeSeconds: 3600 }]);
+  const corsRule = JSON.stringify([{ corsRuleName: 'fiora-cors', allowedOrigins: [location.origin], allowedOperations: ['s3_get', 's3_head', 's3_put', 's3_delete'], allowedHeaders: ['*'], exposeHeaders: ['ETag', 'Content-Length', 'Content-Range'], maxAgeSeconds: 3600 }]);
   const b2Steps = [
     loginStep,
     { title: 'Crea tu cuenta de Backblaze B2', done: s3ok,
@@ -1506,7 +1507,11 @@ view.addEventListener('pointerleave', () => showTip(null));
 view.addEventListener('scroll', () => showTip(null), { passive: true });
 
 // ------------------------------------------------- modo desarrollador
-const needsTags = t => !t.aiTagged && !(t.moods || []).length;
+const missingTagFields = t => [!t.genres?.length && 'genres', !t.moods?.length && 'moods'].filter(Boolean).join(',');
+const needsTags = t => {
+  const missing = missingTagFields(t);
+  return !t.radio && !!missing && (!t.aiTagged || (t.aiTagAttempt ?? 'genres,moods') !== missing);
+};
 // Canciones de la biblioteca sin portada (ninguna se queda así tras buscarlas).
 const needsCover = t => !t.coverId && !t.coverUrl;
 const needsAlbum = t => !t.album && !t.radio;
@@ -1533,10 +1538,10 @@ function aiConf() {
 const provModel = (A, p) => A.models[p] || (p === 'anthropic' ? ai.DEFAULT_MODEL : '');
 const provReady = (A, p) => !!ai.PROVIDERS[p] && !ai.missing({ provider: p, key: A.keys[p] ? 'x' : '', model: provModel(A, p), url: A.url });
 const AI_WAITS = [20, 30, 45, 60, 90];
-/** Servicios que se usarán, en orden (solo los que están listos). Si no hay ninguno, el que se edita. */
+/** Servicios activos y listos para usarse, en el orden elegido en Ajustes. */
 function aiChain() {
-  const A = aiConf(), list = A.order.filter(p => provReady(A, p));
-  return list.length ? list : [A.provider];
+  const A = aiConf();
+  return A.order.filter(p => provReady(A, p));
 }
 /** «Claude (Anthropic)» o «Claude (Anthropic) (y, si falla, Gemini)», para los avisos. */
 function aiNames() {
@@ -1547,8 +1552,13 @@ function aiNames() {
 const aiOne = async (p, key = null) => { const A = aiConf(); return { provider: p, key: key ?? await vault.unseal(A.keys[p], p), model: provModel(A, p), url: A.url }; };
 /** Opciones para llamar a la IA: el principal y, detrás, sus respaldos. */
 const aiOptions = async () => {
-  const A = aiConf(), chain = [];
-  for (const p of aiChain()) chain.push(await aiOne(p));
+  const A = aiConf(), providers = aiChain();
+  if (!providers.length) throw new Error('Activa un servicio de IA en Ajustes → Modo desarrollador');
+  const chain = await Promise.all(providers.map(async p => {
+    try { return await aiOne(p); }
+    catch (keyError) { return { provider: p, model: provModel(A, p), keyError }; }
+  }));
+  if (chain.every(c => c.keyError)) throw chain[0].keyError;
   return { ...chain[0], chain, wait: (A.wait || 60) * 1000, knownGenres: genreOptions(),
     onSwitch: (from, to, why) => toast(`${from} ha fallado (${why}). Se sigue con ${to}.`, 7000) };
 };
@@ -1566,7 +1576,7 @@ function aiChainHTML(A) {
     ${order.length > 1 ? `<label class="field">${icon('sync')}<select data-ai-wait aria-label="Tiempo máximo de espera">${AI_WAITS.map(w => `<option value="${w}" ${w === wait ? 'selected' : ''}>Pasar al siguiente si tarda más de ${w} s</option>`).join('')}</select></label>` : ''}</div>`;
 }
 /** ¿Está todo listo para usar la IA? (sin descifrar la clave) */
-const aiIsReady = () => { const A = aiConf(); return aiChain().some(p => provReady(A, p)); };
+const aiIsReady = () => aiChain().length > 0;
 /** Cifra las claves que quedasen sin cifrar de versiones anteriores. */
 async function sealAiKeys() {
   const A = aiConf();
@@ -1606,7 +1616,7 @@ function editTrack(t) {
       <datalist id="genre-list">${genreOptions().map(g => `<option value="${esc(g)}">`).join('')}</datalist>
       <details class="glist"><summary>Elegir de la lista</summary><div class="chips gall"></div></details></div>
     <div class="lbl">Lo que transmite<div class="chips moods">${moodChips()}</div></div>
-    <p class="file-state" data-filestate>${cloud.canWriteFile(t) ? 'Leyendo lo que hay guardado en el archivo…' : t.url && !t.cloudName ? 'Música libre: los cambios se guardan en la app (el archivo no es tuyo).' : 'Este formato no guarda estos datos dentro del archivo: los cambios se guardan en la app.'}</p>
+    <p class="file-state" data-filestate>${cloud.canWriteFile(t) ? 'Leyendo lo que hay guardado en el archivo…' : t.cloudName ? `Los cambios se guardan en la app porque ${esc(cloud.cloudFileSkip(t))}.` : 'Los cambios solo se pueden guardar en la app para este archivo.'}</p>
     ${t.album ? `<label class="switch ed-album" hidden><input type="checkbox" name="wholeAlbum" checked><span><b>Usar la portada en todo el álbum</b></span></label>` : ''}
     <div class="actions">${aiIsReady() ? `<button type="button" class="btn" data-ai>${icon('spark')}Etiquetar con IA</button>` : ''}
       <span style="flex:1"></span><button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary">Guardar</button></div></form>`,
@@ -1628,8 +1638,7 @@ function editTrack(t) {
         const [r] = await ai.tagTracks([draft], await aiOptions());
         if (r && (r.genres.length || r.moods.length)) {
           if (r.genres.length) { genres = []; r.genres.forEach(addGenre); paintGenres(); }
-          moods.clear(); r.moods.forEach(m => moods.add(m));
-          $('.moods', form).innerHTML = moodChips();
+          if (r.moods.length) { moods.clear(); r.moods.forEach(m => moods.add(m)); $('.moods', form).innerHTML = moodChips(); }
           note.done('Etiquetas propuestas. Revísalas y pulsa Guardar');
         } else note.done('La IA no reconoce esta canción lo suficiente para etiquetarla', 5000);
       } catch (err) { note.done(err.message, 6000); }
@@ -1658,27 +1667,26 @@ function editTrack(t) {
     };
     if (titleReviewKey({ ...t, ...fields }) !== titleReviewKey(t)) fields.titleChecked = false;
     const siblings = coverFile && t.album && form.wholeAlbum?.checked ? allTracks().filter(o => o.id !== t.id && o.album && lib.albumKey(o) === lib.albumKey(t)) : [];
-    let uploaded = true;
+    let small = null;
     if (coverFile) {
-      const small = await shrinkCover(coverFile, 600);
+      small = await shrinkCover(coverFile, 600);
       if (!small) toast('Esa imagen no se pudo leer; la portada no ha cambiado', 5000);
       else {
         const cid = 'u' + hash(t.id + Date.now());
         await db.put('covers', cid, small);
         Object.assign(fields, { coverId: cid, coverUrl: '' });
-        for (const o of siblings) await setEdit(o, { coverId: cid, coverUrl: '' });
-        if (cloud.configured()) uploaded = await cloud.uploadCover(cid, small).catch(() => false);
       }
     }
-    await setEdit(t, fields);
+    const affected = small ? [t, ...siblings] : [t];
+    await setEdits([[t, fields], ...(small ? siblings.map(o => [o, { coverId: fields.coverId, coverUrl: '' }]) : [])]);
     emit('library');
     if (P.current?.id === t.id) { renderMini(); renderNow(); }
-    if (!uploaded) toast('La portada no se pudo subir a la nube', 5000);
+    if (small && cloud.configured() && !(await cloud.uploadCover(fields.coverId, small, affected))) toast('La portada no se pudo subir a todos los buckets de destino', 5000);
     // Los cambios se escriben también dentro del archivo (y se sube a la nube si está allí).
-    const files = [t, ...siblings].filter(x => fileOutdated(x) && cloud.canWriteFile(x));
+    const files = affected.filter(x => fileOutdated(x) && cloud.canWriteFile(x));
     if (files.length) return writeFiles(files);
-    toast(coverFile && !cloud.configured() ? 'Guardado. La portada solo se verá en este dispositivo hasta que conectes una nube'
-      : !cloud.canWriteFile(t) && !t.url ? 'Metadatos guardados en la app (este formato no permite escribirlos en el archivo)' : 'Metadatos guardados');
+    toast(small && !cloud.configured() ? 'Guardado. La portada solo se verá en este dispositivo hasta que conectes una nube'
+      : !cloud.canWriteFile(t) ? 'Metadatos guardados en la app' : 'Metadatos guardados');
   };
 }
 
@@ -1698,27 +1706,40 @@ async function showFileState(t) {
 /** Etiqueta con IA un grupo de canciones, por lotes, guardando cada lote según llega. */
 async function tagMany(tracks, { write = true } = {}) {
   const note = toast('Preparando…', 0);
-  let tagged = 0, opts;
+  let unrecognized = 0, stopped = '', opts;
+  const updated = [];
   try { opts = await aiOptions(); } catch (e) { note.done(e.message, 8000); return []; }
   for (let i = 0; i < tracks.length; i += ai.BATCH) {
     const chunk = tracks.slice(i, i + ai.BATCH);
     note.set(`Etiquetando con IA: ${i + 1}–${i + chunk.length} de ${tracks.length}…`);
-    let res;
-    try { res = await ai.tagTracks(chunk, opts); }
-    catch (e) { emit('library'); note.done(`${tagged ? `${tagged} etiquetadas. ` : ''}Se detuvo: ${e.message}`, 8000); return tracks; }
-    for (let k = 0; k < chunk.length; k++) {
-      const r = res[k], t = chunk[k];
-      const got = r && (r.genres.length || r.moods.length);
-      // aiTagged evita volver a enviar (y pagar) las canciones que la IA no reconoce
-      await setEdit(t, got ? { genres: r.genres.length ? r.genres : t.genres || [], moods: r.moods, aiTagged: true } : { aiTagged: true });
-      if (got) tagged++;
+    try {
+      const res = await ai.tagTracks(chunk, opts);
+      const pairs = [], changed = [];
+      let withoutLabels = 0;
+      for (let k = 0; k < chunk.length; k++) {
+        const t = S.tracks.get(chunk[k].id);
+        if (!t || !needsTags(t)) continue;
+        const r = res[k], fields = { aiTagged: true };
+        if (!t.genres?.length && r.genres.length) fields.genres = r.genres;
+        if (!t.moods?.length && r.moods.length) fields.moods = r.moods;
+        fields.aiTagAttempt = missingTagFields({ ...t, ...fields });
+        pairs.push([t, fields]);
+        if (fields.genres || fields.moods) changed.push(t);
+        else withoutLabels++;
+      }
+      await setEdits(pairs);
+      updated.push(...changed);
+      unrecognized += withoutLabels;
+    } catch (e) {
+      stopped = e.message;
+      break;
     }
   }
   emit('library');
-  note.done(`${plural(tagged, 'canción etiquetada', 'canciones etiquetadas')}${tagged < tracks.length ? ` · ${tracks.length - tagged} sin reconocer` : ''}`, 6000);
-  const files = tracks.map(x => S.tracks.get(x.id) || x).filter(x => fileOutdated(x) && cloud.canWriteFile(x));
+  note.done([plural(updated.length, 'canción etiquetada', 'canciones etiquetadas'), unrecognized && `${unrecognized} sin nuevas etiquetas`, stopped && `Se detuvo: ${stopped}`].filter(Boolean).join(' · '), stopped ? 8000 : 6000);
+  const files = updated.map(x => S.tracks.get(x.id) || x).filter(x => fileOutdated(x) && cloud.canWriteFile(x));
   if (files.length && write) offerWrite(files);
-  return tracks;
+  return updated;
 }
 
 /**
@@ -1727,8 +1748,8 @@ async function tagMany(tracks, { write = true } = {}) {
  * encuentran mejor las portadas y los géneros), después la portada y al final los géneros y lo que
  * transmite. Cada paso usa lo que dejó el anterior. Los archivos se escriben y suben una sola vez.
  */
+let completingAll = false;
 async function completeAll({ review = false } = {}) {
-  try { await aiOptions(); } catch (e) { toast(`${e.message}. Se sigue sin IA: títulos, álbumes y portadas se buscan igualmente en los catálogos.`, 9000); }
   const STEPS = [
     ['Títulos', titlePending, l => findTitles(l, { write: false, review })],
     ['Álbum', albumPending, l => findAlbums(l, { write: false })],
@@ -1736,17 +1757,19 @@ async function completeAll({ review = false } = {}) {
     ['Géneros y lo que transmite', needsTags, l => tagMany(l, { write: false })],
   ];
   const touched = new Set();
-  for (let i = 0; i < STEPS.length; i++) {
-    const [name, need, run] = STEPS[i];
-    const list = everyTrack().filter(need);
-    if (!list.length) continue;
-    toast(`Paso ${i + 1} de ${STEPS.length} · ${name}: ${plural(list.length, 'canción', 'canciones')}`, 3000);
-    for (const t of list) touched.add(t.id);
-    await run(list);
+  try {
+    for (let i = 0; i < STEPS.length; i++) {
+      const [name, need, run] = STEPS[i];
+      const list = everyTrack().filter(need);
+      if (!list.length) continue;
+      toast(`Paso ${i + 1} de ${STEPS.length} · ${name}: ${plural(list.length, 'canción', 'canciones')}`, 3000);
+      for (const t of list) touched.add(t.id);
+      await run(list);
+    }
+  } finally {
+    const files = [...touched].map(id => S.tracks.get(id)).filter(x => x && fileOutdated(x) && cloud.canWriteFile(x));
+    if (files.length) await writeFiles(files);
   }
-  const files = [...touched].map(id => S.tracks.get(id)).filter(x => x && fileOutdated(x) && cloud.canWriteFile(x));
-  if (files.length) await writeFiles(files);
-  refresh();
 }
 
 const TITLE_FROM = { clean: 'Limpieza', case: 'Mayúsculas', apple: 'Apple', musicbrainz: 'MusicBrainz' };
@@ -1776,7 +1799,7 @@ async function checkTitles(tracks, note, { write = true, review = false } = {}) 
   const originals = new Map(tracks.map(t => [t.id, titleReviewKey(t)]));
   tracks = tracks.map(t => ({ ...t }));
   covers.resetTrouble();
-  const artistOf = t => artistsOf(t).find(a => !covers.titleArtistUnknown(a)) || '';
+  const artistOf = t => artistsOf(t).find(a => !covers.unknownArtist(a)) || '';
   const cleaned = new Map(tracks.map(t => [t.id, titles.clean(t.title, artistsOf(t))]));
   const official = new Map(), unanswered = new Set(), aiUnanswered = new Set();
   const pool = async (items, fn, n = 4) => {
@@ -1790,7 +1813,7 @@ async function checkTitles(tracks, note, { write = true, review = false } = {}) 
   const jobs = new Map(), leftovers = [];
   for (const t of tracks) {
     const title = cleaned.get(t.id);
-    if (!covers.titleSearchable(title, artistOf(t))) { leftovers.push(t); continue; }
+    if (!covers.searchable(title, artistOf(t))) { leftovers.push(t); continue; }
     const key = JSON.stringify([covers.titleKey(title), artistsOf(t)]);
     if (!jobs.has(key)) jobs.set(key, { title, artist: artistOf(t), artists: artistsOf(t), songs: [] });
     jobs.get(key).songs.push(t);
@@ -1825,10 +1848,10 @@ async function checkTitles(tracks, note, { write = true, review = false } = {}) 
     const checks = chunk.map((t, k) => ({ t, id: ids[k] })).filter(x => x.id);
     done = 0;
     await pool(checks, async x => {
-      const mine = artistOf(x.t), unknown = covers.titleArtistUnknown(mine), artist = unknown ? x.id.artist : mine;
+      const mine = artistOf(x.t), artist = mine || x.id.artist;
       // Si el archivo dice otro artista, es otra canción: no se acepta.
-      const artists = unknown ? [] : artistsOf(x.t);
-      if (!unknown && x.id.artist && !covers.sameTitleArtist([{ name: x.id.artist }], mine, artists)) { x.res = null; return; }
+      const artists = mine ? artistsOf(x.t) : [];
+      if (mine && x.id.artist && !covers.sameArtist([{ name: x.id.artist }], mine, artists)) { x.res = null; return; }
       x.res = await covers.titleOf({ title: x.id.title, artist, artists, album: x.t.album || '', trackNo: x.t.trackNo || 0, confirm: true });
       done++; note.set(`Comprobando lo que propone la IA: ${done} de ${checks.length}…`);
     });
@@ -1908,7 +1931,7 @@ function artistsSheet() {
   const list = AR.index(everyTrack()).sort((a, b) => collator.compare(a.name, b.name));
   artistGroups = AR.typos(list);
   openSheet(`<div class="dlg art-dlg"><h3>Corregir artistas</h3>
-    <p>Lo que cambies se aplica a todas las canciones del artista, se escribe en los archivos y se sube a la nube. Escribir el nombre de otro artista que ya tienes los une.</p>
+    <p>Los cambios se guardan en la biblioteca y en los archivos compatibles a los que tienes acceso de escritura. Escribir el nombre de otro artista que ya tienes los une.</p>
     ${artistGroups.length ? `<h4 class="art-h">${icon('spark')}Posibles erratas</h4><div class="art-typos">${artistGroups.slice(0, 30).map((g, i) => `<div class="art-typo">
         <span>${g.names.map(n => `<b>${esc(n.name)}</b> <small>(${n.count})${oddName(n.name) ? ` <span class="warn">${oddName(n.name)}</span>` : ''}</small>`).join('<span class="muted"> · </span>')}</span>
         <button class="btn sm primary" data-act="artist-unify" data-g="${i}">Unificar como «${esc(tidyName(g.keep))}»</button></div>`).join('')}</div>
@@ -1925,27 +1948,31 @@ function artistsSheet() {
  */
 async function applyArtists(ops) {
   const touched = new Map();
-  let only = 0;
   for (const op of ops) {
-    let pairs;
-    if (op[0] === 'rename') pairs = AR.planRename(everyTrack(), op[1], op[2]);
-    else { const r = AR.planRemove(everyTrack(), op[1]); pairs = r.pairs; only += r.only.length; }
+    const tracks = everyTrack();
+    const pairs = op[0] === 'rename' ? AR.planRename(tracks, op[1], op[2]) : AR.planRemove(tracks, op[1]).pairs;
+    for (const [t, fields] of pairs) if (fields.artists && t.titleChecked) fields.titleChecked = false;
     await setEdits(pairs);
     for (const [t] of pairs) touched.set(t.id, t);
   }
   emit('library');
   if (P.current && touched.has(P.current.id)) { renderMini(); renderNow(); }
-  const files = [...touched.values()].map(t => S.tracks.get(t.id) || t).filter(x => fileOutdated(x) && cloud.canWriteFile(x));
-  if (files.length) await writeFiles(files);
-  return { count: touched.size, only };
+  const pending = [...touched.values()].map(t => S.tracks.get(t.id) || t).filter(fileOutdated);
+  const files = pending.filter(cloud.canWriteFile);
+  const result = files.length ? await writeFiles(files) : { done: [], fails: [] };
+  const local = pending.length - files.length;
+  const retry = result.fails.length + (result.pending?.length || 0);
+  const status = [result.done.length && `${plural(result.done.length, 'archivo actualizado', 'archivos actualizados')}`,
+    local && `${local} solo en la app`, retry && `${retry} pendientes de escribir`].filter(Boolean).join(' · ');
+  return { songs: plural(touched.size, 'canción', 'canciones'), status: status ? ` · ${status}` : '' };
 }
 async function renameArtist(name, back) {
   const n = AR.planRename(everyTrack(), name, '\u0000').length;
   const to = await ask({ title: `Renombrar «${tidyName(name)}»`, text: `Se cambia en ${plural(n, 'canción', 'canciones')}. Si escribes el nombre de otro artista que ya tienes, se unen.`, value: tidyName(name), ok: 'Renombrar' });
   if (to && to !== name) {
     const joined = AR.index(everyTrack()).some(a => a.name === to);
-    const r = await applyArtists([['rename', name, to]]);
-    toast(`${joined ? `Unido con «${to}»` : `Renombrado como «${to}»`} en ${plural(r.count, 'canción', 'canciones')}`, 6000);
+    const { songs, status } = await applyArtists([['rename', name, to]]);
+    toast(`${joined ? `Unido con «${to}»` : `Renombrado como «${to}»`} en ${songs}${status}`, 6000);
     if (!back && location.hash.startsWith('#/artista/')) return go(`#/artista/${enc(to)}`);
   }
   if (back) artistsSheet(); else refresh();
@@ -1956,10 +1983,10 @@ async function removeArtist(name, back) {
     toast(`«${tidyName(name)}» es el único artista de ${plural(only.length, 'su canción', 'sus canciones')}: quitarlo las dejaría sin artista. Si es una errata, renómbralo.`, 8000);
     return back ? artistsSheet() : undefined;
   }
-  const ok = await confirmDlg(`¿Quitar «${tidyName(name)}»?`, `Se quita de ${plural(pairs.length, 'canción', 'canciones')} (el resto de sus artistas se quedan)${only.length ? `. En ${plural(only.length, 'otra', 'otras')} es el único artista y no se quita: si es una errata, renómbralo` : ''}. Se escribe en los archivos y se sube a la nube.`, 'Quitar');
+  const ok = await confirmDlg(`¿Quitar «${tidyName(name)}»?`, `Se quita de ${plural(pairs.length, 'canción', 'canciones')} (el resto de sus artistas se quedan)${only.length ? `. Es el único artista de ${plural(only.length, 'otra canción', 'otras canciones')}, donde se conserva` : ''}. Se escribe en los archivos compatibles a los que tienes acceso de escritura.`, 'Quitar');
   if (ok) {
-    const r = await applyArtists([['remove', name]]);
-    toast(`«${tidyName(name)}» quitado de ${plural(r.count, 'canción', 'canciones')}`, 6000);
+    const { songs, status } = await applyArtists([['remove', name]]);
+    toast(`«${tidyName(name)}» quitado de ${songs}${status}`, 6000);
     if (!back && location.hash.startsWith('#/artista/') && !allTracks().some(t => artistsOf(t).includes(name) || albumArtistOf(t) === name)) return go('#/biblioteca/artistas');
   }
   if (back) artistsSheet(); else refresh();
@@ -1969,10 +1996,10 @@ async function unifyArtists(i) {
   if (!g) return;
   const keep = tidyName(g.keep), others = g.names.map(n => n.name).filter(n => n !== keep);
   const n = new Set(others.flatMap(o => AR.planRename(everyTrack(), o, keep).map(([t]) => t.id))).size;
-  const ok = await confirmDlg(`¿Unificar como «${keep}»?`, `${others.map(o => `«${o}»`).join(', ')} ${others.length > 1 ? 'pasan' : 'pasa'} a ser «${keep}» en ${plural(n, 'canción', 'canciones')}. Se escribe en los archivos y se sube a la nube.`, 'Unificar');
+  const ok = await confirmDlg(`¿Unificar como «${keep}»?`, `${others.map(o => `«${o}»`).join(', ')} ${others.length > 1 ? 'pasan' : 'pasa'} a ser «${keep}» en ${plural(n, 'canción', 'canciones')}. Se escribe en los archivos compatibles a los que tienes acceso de escritura.`, 'Unificar');
   if (ok) {
-    const r = await applyArtists(others.map(o => ['rename', o, keep]));
-    toast(`Unificado como «${keep}» en ${plural(r.count, 'canción', 'canciones')}`, 6000);
+    const { songs, status } = await applyArtists(others.map(o => ['rename', o, keep]));
+    toast(`Unificado como «${keep}» en ${songs}${status}`, 6000);
   }
   artistsSheet();
 }
@@ -2010,20 +2037,25 @@ function reviewTitles(changes) {
  */
 async function findAlbums(tracks, { write = true } = {}) {
   const note = toast('Preparando…', 0);
-  // Los catálogos no necesitan la IA: si no se puede usar, se busca igual y la IA se salta.
-  let opts = null, aiFail = '';
-  try { opts = await aiOptions(); } catch (e) { aiFail = e.message; }
   covers.resetTrouble();
-  const changed = [], from = { apple: 0, musicbrainz: 0 }, unanswered = new Set();
-  let stopped = '', aiProblem = '', viaAi = 0, unconfirmed = 0;
-  const artistOf = t => artistsOf(t)[0] || '';
+  const changed = [], from = { apple: 0, musicbrainz: 0 }, unanswered = new Set(), aiUnanswered = new Set();
+  const originals = new Map(tracks.map(t => [t.id, titleReviewKey(t)]));
+  let opts = null, stopped = '', aiProblem = '', viaAi = 0, unconfirmed = 0;
+  const artistOf = t => artistsOf(t).find(a => !covers.unknownArtist(a)) || '';
+  const current = t => {
+    const live = S.tracks.get(t.id);
+    return live && titleReviewKey(live) === originals.get(t.id) ? live : null;
+  };
   const apply = async (t, r) => {
+    t = current(t);
+    if (!t) return false;
     const f = { album: r.album, albumTried: true };
-    if (r.albumArtist && covers.norm(r.albumArtist) !== covers.norm(artistOf(t))) f.albumArtist = r.albumArtist;
+    if (!t.albumArtist && r.albumArtist && covers.norm(r.albumArtist) !== covers.norm(artistOf(t))) f.albumArtist = r.albumArtist;
     if (!t.year && r.year) f.year = r.year;
     if (!t.trackNo && r.trackNo && !r.single) f.trackNo = r.trackNo;
     await setEdit(t, f);
     changed.push(t); from[r.from]++;
+    return true;
   };
   const pool = async (items, fn, n = 4) => {
     let i = 0;
@@ -2033,11 +2065,12 @@ async function findAlbums(tracks, { write = true } = {}) {
   };
 
   // 1. Directamente, con el título y el artista del archivo (las canciones iguales, una sola consulta).
-  const jobs = new Map(), needAi = [];
+  const jobs = new Map(), needAi = [], insufficient = [];
   for (const t of tracks) {
-    if (!covers.searchable(t.title, artistOf(t))) { needAi.push(t); continue; }
-    const key = `${covers.norm(t.title)}|${covers.norm(artistOf(t))}`;
-    if (!jobs.has(key)) jobs.set(key, { title: t.title, artist: artistOf(t), songs: [] });
+    const artist = artistOf(t), artists = artistsOf(t);
+    if (!covers.searchable(t.title, artist)) { insufficient.push(t); needAi.push(t); continue; }
+    const key = JSON.stringify([covers.titleKey(t.title), artists.map(covers.norm)]);
+    if (!jobs.has(key)) jobs.set(key, { title: t.title, artist, artists, songs: [] });
     jobs.get(key).songs.push(t);
   }
   let done = 0;
@@ -2055,30 +2088,40 @@ async function findAlbums(tracks, { write = true } = {}) {
   }
 
   // 2. La IA, solo para las que faltan; lo que diga se comprueba en los catálogos.
-  for (let i = 0; i < needAi.length && !stopped; i += ai.BATCH) {
+  if (needAi.length && !stopped && aiIsReady()) {
+    try { opts = await aiOptions(); }
+    catch (e) { aiProblem = e.message; for (const t of needAi) aiUnanswered.add(t.id); }
+  }
+  for (let i = 0; opts && i < needAi.length && !stopped; i += ai.BATCH) {
     const chunk = needAi.slice(i, i + ai.BATCH);
     const label = `Identificando con IA: ${i + 1}–${i + chunk.length} de ${needAi.length}…`, t0 = Date.now();
     note.set(label);
     const tick = setInterval(() => { const sec = Math.round((Date.now() - t0) / 1000); if (sec >= 5) note.set(`${label} (${sec} s)`); }, 1000);
     let ids;
-    try { if (!opts) throw new Error(aiFail); ids = await ai.identifyReleases(chunk, opts); }
-    catch (e) { aiProblem = e.message; ids = chunk.map(() => null); }
+    try { ids = await ai.identifyReleases(chunk, opts); }
+    catch (e) { aiProblem = e.message; for (const t of chunk) aiUnanswered.add(t.id); continue; }
     finally { clearInterval(tick); }
     const checks = chunk.map((t, k) => ({ t, id: ids[k] })).filter(x => x.id);
     done = 0;
     await pool(checks, async x => {
-      x.res = await covers.albumOf({ title: x.t.title, artist: x.id.artist, album: x.id.album });
+      const artist = artistOf(x.t), artists = artistsOf(x.t);
+      x.res = artist && !covers.sameArtist([{ name: x.id.artist }], artist, artists) ? null
+        : await covers.albumOf({ title: x.t.title, artist: artist || x.id.artist, artists, album: x.id.album });
       done++; note.set(`Comprobando lo que propone la IA: ${done} de ${checks.length}…`);
     });
     for (const x of checks) {
       if (!('res' in x)) continue;
-      if (x.res) { await apply(x.t, x.res); viaAi++; unanswered.delete(x.t.id); }
+      if (x.res) { if (await apply(x.t, x.res)) viaAi++; unanswered.delete(x.t.id); }
       else { unconfirmed++; if (x.res === undefined) unanswered.add(x.t.id); }
     }
   }
 
-  // 3. Las que no aparecen se marcan para no volver a enviarlas en bloque (salvo si los catálogos no contestaron).
-  if (!stopped) for (const t of tracks) if (!changed.includes(t) && !unanswered.has(t.id)) await setEdit(t, { albumTried: true });
+  // Se marcan las búsquedas terminadas. Si faltan datos o hubo un fallo, se pueden volver a intentar.
+  const waiting = new Set([...unanswered, ...aiUnanswered, ...(!opts ? insufficient.map(t => t.id) : [])]);
+  if (!stopped) {
+    const tried = tracks.filter(t => !waiting.has(t.id)).map(current).filter(t => t && albumPending(t));
+    await setEdits(tried.map(t => [t, { albumTried: true }]));
+  }
 
   emit('library');
   if (P.current && changed.some(t => t.id === P.current.id)) { renderMini(); renderNow(); }
@@ -2089,6 +2132,7 @@ async function findAlbums(tracks, { write = true } = {}) {
     (from.apple || from.musicbrainz) && `de ${[from.apple && `Apple (${from.apple})`, from.musicbrainz && `MusicBrainz (${from.musicbrainz})`].filter(Boolean).join(' y ')}`,
     unanswered.size && `${unanswered.size} sin respuesta de los catálogos: vuelve a intentarlo más tarde`,
     aiProblem && `sin ayuda de la IA (${aiProblem})`,
+    !opts && !aiProblem && insufficient.length && `${insufficient.length} sin título o artista suficiente para buscar en los catálogos`,
     covers.troubles().length && `no respondieron bien: ${covers.troubles().join(', ')}`,
     stopped && `se detuvo: ${stopped}`].filter(Boolean).join(' · ');
   note.done(msg, 12000);
@@ -2109,32 +2153,30 @@ async function findAlbums(tracks, { write = true } = {}) {
  */
 async function findCovers(tracks, { write = true } = {}) {
   const note = toast('Preparando…', 0);
-  // Los catálogos no necesitan la IA: si no se puede usar, se busca igual y la IA se salta.
-  let opts = null, aiFail = '';
-  try { opts = await aiOptions(); } catch (e) { aiFail = e.message; }
   covers.resetTrouble();
-  const byKey = new Map(), byArtist = new Map(), copies = new Map(), misses = [], changed = [];
+  const byKey = new Map(), byArtist = new Map(), copies = new Map(), coverTracks = new Map(), misses = [], changed = [];
   const count = { exact: 0, album: 0, artist: 0, generated: 0 }, from = { apple: 0, youtube: 0, musicbrainz: 0 };
   let stopped = '', notUploaded = 0;
-  // Guarda una imagen como portada nueva (y la sube para los demás dispositivos).
+  // Se sube cada portada cuando se conocen las pistas y los buckets que la usan.
   const store = async (blob, seed) => {
     const small = await shrinkCover(blob, 600);
     if (!small) return null;
     const cid = 'u' + hash(`${seed}|${Date.now()}|${Math.random()}`);
     await db.put('covers', cid, small);
-    const up = cloud.configured() ? await cloud.uploadCover(cid, small).catch(() => false) : false;
-    if (cloud.configured() && !up) notUploaded++;
     return cid;
   };
   // Portada que ya tiene otra canción: las leídas de un archivo solo están en este dispositivo,
   // así que se copian como portada nueva (y se suben) para que la vean también los demás.
   const reuse = async src => {
-    if (src[0] === 'u') return src;
-    if (!copies.has(src)) copies.set(src, db.get('covers', src).then(b => (b ? store(b, src) : null)).catch(() => null));
+    if (!copies.has(src)) copies.set(src, cloud.coverBlob(src).then(b => (b ? (src[0] === 'u' ? src : store(b, src)) : null)).catch(() => null));
     return copies.get(src);
   };
   const apply = async (t, cid, kind) => {
+    t = S.tracks.get(t.id);
+    if (!t || !needsCover(t)) return;
     await setEdit(t, { coverId: cid, coverUrl: '', coverTried: true, coverSource: kind });
+    if (!coverTracks.has(cid)) coverTracks.set(cid, []);
+    coverTracks.get(cid).push(t);
     count[kind]++; changed.push(t);
   };
 
@@ -2152,13 +2194,14 @@ async function findCovers(tracks, { write = true } = {}) {
   // 1. La portada de su disco. Primero directamente con el título, el artista y el álbum del
   //    archivo (lo normal: una consulta por disco y sin IA); la IA solo identifica las que así no
   //    se encuentran o cuyos datos no dicen nada («Track 01», «Artista desconocido»).
-  const artistOf = t => albumArtistOf(t) || artistsOf(t)[0] || '';
+  const artistOf = t => [albumArtistOf(t), ...artistsOf(t)].find(a => !covers.unknownArtist(a)) || '';
+  const fileQuery = t => ({ album: t.album, artist: artistOf(t), artists: artistsOf(t), title: t.title });
   const found = new Map();          // disco del catálogo → portada guardada (aunque se llegue por consultas distintas)
-  const lookup = async (jobs, what, direct = false) => {
+  const lookup = async (jobs, what) => {
     const todo = [...jobs.values()].filter(j => !byKey.has(j.key));
     done = 0;
     await pool(todo, async j => {
-      const res = await covers.find(j.queries, { direct });
+      const res = await covers.find(j.queries);
       if (res && !found.has(res.id)) { found.set(res.id, store(res.blob, res.id)); from[res.from]++; }
       byKey.set(j.key, res ? await found.get(res.id) : null);
       done++; progress(what, todo.length);
@@ -2167,18 +2210,22 @@ async function findCovers(tracks, { write = true } = {}) {
   const fileJobs = new Map(), needAi = [];
   for (const t of tracks) {
     const artist = artistOf(t);
-    if (!covers.searchable(t.title, artist)) { needAi.push(t); continue; }
+    if (covers.unknownArtist(artist) || (!t.album && !covers.searchable(t.title, artist))) { needAi.push(t); continue; }
     const key = `f|${covers.discKey(t.album || t.title, artist)}`;
-    if (!fileJobs.has(key)) fileJobs.set(key, { key, songs: [], queries: [{ album: t.album, artist, title: t.title }] });
+    if (!fileJobs.has(key)) fileJobs.set(key, { key, songs: [], queries: [fileQuery(t)] });
     fileJobs.get(key).songs.push(t);
   }
-  await lookup(fileJobs, `Buscando portadas (${tracks.length} canciones)`, true);
+  await lookup(fileJobs, `Buscando portadas (${tracks.length} canciones)`);
   for (const j of fileJobs.values()) {
     const cid = byKey.get(j.key);
     for (const t of j.songs) { if (cid) await apply(t, cid, 'exact'); else if (byKey.has(j.key)) needAi.push(t); }
   }
-  let aiProblem = '';
-  for (let i = 0; i < needAi.length && !stopped; i += ai.BATCH) {
+  let opts = null, aiProblem = '';
+  if (needAi.length && !stopped && aiIsReady()) {
+    try { opts = await aiOptions(); } catch (e) { aiProblem = e.message; }
+  }
+  if (!opts) for (const t of needAi) misses.push({ t, artist: artistOf(t) });
+  for (let i = 0; opts && i < needAi.length && !stopped; i += ai.BATCH) {
     const chunk = needAi.slice(i, i + ai.BATCH);
     // Mientras la IA piensa, el aviso cuenta los segundos (para que se vea que sigue trabajando).
     const label = `Identificando con IA: ${i + 1}–${i + chunk.length} de ${needAi.length}…`, t0 = Date.now();
@@ -2187,15 +2234,20 @@ async function findCovers(tracks, { write = true } = {}) {
     let ids;
     // Si la IA falla o no contesta, se sigue sin ella: se busca con lo que trae el archivo y, si
     // no aparece, con el resto de la cadena (álbum, artista, generada).
-    try { if (!opts) throw new Error(aiFail); ids = await ai.identifyReleases(chunk, opts); }
+    try { ids = await ai.identifyReleases(chunk, opts); }
     catch (e) { aiProblem = e.message; ids = chunk.map(() => null); }
     finally { clearInterval(tick); }
     const jobs = new Map();          // disco → canciones que lo comparten y cómo buscarlo
     chunk.forEach((t, k) => {
-      const id = ids[k], artist = artistOf(t);
-      const key = id ? `ia|${covers.discKey(id.album, id.artist)}` : `fia|${covers.discKey(t.album || t.title, artist)}`;
-      if (!jobs.has(key)) jobs.set(key, { key, songs: [], queries: [id && { ...id, title: t.title }, { album: t.album, artist, title: t.title }] });
-      jobs.get(key).songs.push({ t, artist: id?.artist || artist });
+      const id = ids[k], artist = artistOf(t), artists = artistsOf(t);
+      if (!id || (artist && !covers.sameArtist([{ name: id.artist }], artist, artists)) || (t.album && !covers.sameTitle(t.album, id.album))) {
+        misses.push({ t, artist });
+        return;
+      }
+      const query = { ...id, artist: artist || id.artist, artists, title: t.title };
+      const key = `ia|${covers.discKey(query.album, query.artist)}`;
+      if (!jobs.has(key)) jobs.set(key, { key, songs: [], queries: [query] });
+      jobs.get(key).songs.push({ t, artist: query.artist });
     });
     await lookup(jobs, `Buscando portadas (${i + 1}–${i + chunk.length} de ${needAi.length})`);
     for (const j of jobs.values()) {
@@ -2245,6 +2297,10 @@ async function findCovers(tracks, { write = true } = {}) {
     }
   }
 
+  if (cloud.configured()) for (const [cid, affected] of coverTracks) {
+    const image = await cloud.coverBlob(cid, affected[0]).catch(() => null);
+    if (!image || !(await cloud.uploadCover(cid, image, affected))) notUploaded++;
+  }
   emit('library');
   if (P.current && changed.some(t => t.id === P.current.id)) { renderMini(); renderNow(); }
   const left = tracks.length - changed.length;
@@ -2273,9 +2329,18 @@ async function updateCloudFiles() {
   if (!devOn()) return;
   if (bulk) return;
   const inCloud = everyTrack().filter(t => t.cloudName);
-  const list = inCloud.filter(t => cloud.canWriteFile(t));
-  const report = { at: Date.now(), updated: [], fine: [], failed: [], skipped: inCloud.filter(t => !cloud.canWriteFile(t)).map(t => [t.title, /\.(mp3|flac|m4a|m4b|mp4)$/i.test(t.fileName) ? 'su bucket no está conectado' : `formato ${(t.fileName.match(/\.(\w+)$/) || [, '?'])[1].toUpperCase()} sin etiquetas`]) };
-  if (!list.length) return toast(inCloud.length ? 'Ninguna canción de la nube está en MP3, FLAC o M4A' : 'No hay canciones en la nube');
+  if (!inCloud.length) return toast('No hay canciones en la nube');
+  const list = [], report = { at: Date.now(), updated: [], fine: [], failed: [], skipped: [] };
+  for (const t of inCloud) {
+    const skip = cloud.cloudFileSkip(t);
+    if (skip) report.skipped.push([t.title, skip]); else list.push(t);
+  }
+  if (!list.length) {
+    lastReport = report;
+    refresh();
+    toast('Ningún archivo está disponible para actualizar. Consulta los motivos en el informe.', 6500);
+    return showReport();
+  }
   bulk = { stop: false }; refresh();
   const lock = await keepAwake();
   const note = toast('Revisando los archivos de la nube… Deja la app abierta.', 0);
@@ -2288,16 +2353,20 @@ async function updateCloudFiles() {
   }
   const finish = msg => { lock?.release?.().catch(() => {}); bulk = null; lastReport = report; note.done(msg, 6000); refresh(); if (report.updated.length + report.failed.length + report.skipped.length) showReport(); };
   if (bulk.stop) return finish('Revisión detenida');
-  if (!todo.length) return finish(`Los ${plural(list.length, 'archivo', 'archivos')} de la nube ya tienen todos los datos de la app.`);
+  if (!todo.length) {
+    if (report.failed.length || report.skipped.length) return finish(`Revisión terminada · ${report.fine.length} al día · ${report.failed.length} con error · ${report.skipped.length} omitidos`);
+    return finish(`${plural(list.length, 'El archivo de la nube ya tiene', 'Los archivos de la nube ya tienen')} todos los datos de la app.`);
+  }
   note.done('', 0);
   const remote = todo.filter(t => !t.hasBlob), bytes = remote.reduce((n, t) => n + (t.size || 0), 0) * 2 + todo.filter(t => t.hasBlob).reduce((n, t) => n + (t.size || 0), 0);
   const ok = await confirmDlg(`¿Actualizar ${plural(todo.length, 'archivo', 'archivos')} de la nube?`,
     `${plural(todo.length, 'archivo no tiene', 'archivos no tienen')} todavía los géneros, lo que transmite u otros cambios hechos en la app (de ${list.length} revisados). Se escribirán dentro de cada archivo y se subirán a tu nube, comprobando cada uno. Se moverán unos ${mb(bytes)}. El sonido no cambia. Deja la app abierta mientras tanto; puedes detenerlo cuando quieras.`, 'Actualizar');
   if (!ok) { lock?.release?.().catch(() => {}); bulk = null; return refresh(); }
-  const res = await writeFiles(todo, { fields: t => cloud.desiredTags(t), stop: () => bulk?.stop });
-  report.updated = res.done.map(t => [t.title, 'actualizado y comprobado']);
+  const res = await writeFiles(todo, { stop: () => bulk?.stop });
+  report.updated = res.done.map(t => [t.title, res.pending.includes(t) ? 'actualizado y comprobado, con cambios posteriores pendientes' : 'actualizado y comprobado']);
+  report.fine.push(...res.unchanged.map(t => [t.title, 'ya estaba al día']));
   report.failed.push(...res.fails);
-  report.pending = todo.length - res.done.length - res.fails.length;
+  report.pending = res.pending.length + todo.length - res.done.length - res.fails.length - res.unchanged.length;
   lock?.release?.().catch(() => {}); bulk = null; lastReport = report; refresh(); showReport();
 }
 /** Informe de la última actualización: qué se actualizó, qué falló y por qué. */
@@ -2306,8 +2375,8 @@ function showReport() {
   if (!r) return;
   const sec = (title, rows, cls = '') => (rows.length ? `<h4>${title} (${rows.length})</h4><ul class="report ${cls}">${rows.slice(0, 300).map(([n, why]) => `<li><b>${esc(n)}</b><small>${esc(why)}</small></li>`).join('')}</ul>` : '');
   openSheet(`<div class="dlg filters"><h3>Informe de la actualización</h3>
-    <p>${new Date(r.at).toLocaleString('es')} · ${r.updated.length} actualizados · ${r.failed.length} con error · ${r.fine.length} ya estaban bien${r.pending ? ` · ${r.pending} sin hacer (detenido)` : ''}</p>
-    ${sec('Con error', r.failed, 'bad')}${sec('Actualizados', r.updated)}${sec('Sin etiquetas en el archivo', r.skipped)}${sec('Ya estaban bien', r.fine)}
+    <p>${new Date(r.at).toLocaleString('es')} · ${r.updated.length} actualizados · ${r.failed.length} con error · ${r.fine.length} ya estaban bien${r.pending ? ` · ${r.pending} pendientes` : ''}</p>
+    ${sec('Con error', r.failed, 'bad')}${sec('Actualizados', r.updated)}${sec('Omitidos', r.skipped)}${sec('Ya estaban bien', r.fine)}
     <div class="actions"><button type="button" class="btn primary" data-x>Cerrar</button></div></div>`,
   e => { if (e.target.closest('[data-x]')) sheet.close(); });
 }
@@ -2321,20 +2390,25 @@ async function offerWrite(files) {
 }
 
 /** Escribe los metadatos editados en los archivos, uno a uno. */
-async function writeFiles(list, { fields = null, stop = () => false, showTitle = false } = {}) {
+async function writeFiles(list, { stop = () => false, showTitle = false } = {}) {
   const note = toast('Guardando en el archivo…', 0);
   let done = 0, toCloud = 0, got = null, stopped = false;
-  const fails = [], doneList = [], failList = [];
+  const fails = [], doneList = [], failList = [], unchanged = [];
   for (let i = 0; i < list.length; i++) {
     if (stop()) { stopped = true; break; }
     const t = list[i];
     const label = stage => note.set(list.length > 1 ? `${stage} ${i + 1} de ${list.length}: ${t.title}` : `${stage}: ${t.title}`);
-    try { if ((got = await cloud.writeFile(t, label, fields ? fields(t) : null))) { done++; doneList.push(t); if (t.cloudName) toCloud++; } }
+    try {
+      if ((got = await cloud.writeFile(t, label))) { done++; doneList.push(t); if (t.cloudName) toCloud++; }
+      else unchanged.push(t);
+    }
     catch (e) { console.warn(e); fails.push(`«${t.title}»: ${e.message}`); failList.push([t.title, e.message]); }
   }
-  const msg = list.length === 1 && done ? `Guardado y comprobado en el archivo${toCloud ? ' de la nube' : ''}: ${showTitle ? `«${got.title || list[0].title}»` : `géneros «${got.genre || '—'}» · lo que transmite «${got.mood || '—'}»`}`
+  const summary = list.length === 1 && done ? `Guardado y comprobado en el archivo${toCloud ? ' de la nube' : ''}: ${showTitle ? `«${got.title || list[0].title}»` : `géneros «${got.genre || '—'}» · lo que transmite «${got.mood || '—'}»`}`
     : `${plural(done, 'archivo actualizado y comprobado', 'archivos actualizados y comprobados')}${toCloud ? ` (${toCloud} en la nube)` : ''}`;
-  const result = { done: doneList, fails: failList };
+  const pending = doneList.filter(fileOutdated);
+  const msg = pending.length ? `${summary} · ${plural(pending.length, 'archivo tiene', 'archivos tienen')} cambios posteriores pendientes` : summary;
+  const result = { done: doneList, fails: failList, pending, unchanged };
   if (stopped) { note.done(`Detenido: ${msg}. Lo que falta se actualizará la próxima vez.`, 8000); refresh(); return result; }
   note.done(fails.length ? `${done ? `${msg}. ` : ''}No se pudo guardar ${fails[0]}${fails.length > 1 ? ` y ${fails.length - 1} más` : ''}` : msg, fails.length ? 10000 : 7000);
   refresh();
@@ -2343,36 +2417,64 @@ async function writeFiles(list, { fields = null, stop = () => false, showTitle =
 
 // ------------------------------------------------- canciones repetidas (desarrollador)
 const dupKeep = {};   // copia elegida a mano en cada grupo: clave -> id
+let dupScan = false;
+
+/** Compara solo archivos distintos y del mismo tamaño, con al menos uno que se pueda borrar. */
+function duplicateCandidates(groups) {
+  const candidates = [];
+  for (const g of groups) {
+    const sizes = new Map(), files = new Set();
+    for (const t of g.tracks) {
+      const file = cloud.duplicateFileKey(t);
+      if (!t.size || !file || files.has(file)) continue;
+      files.add(file);
+      if (!sizes.has(t.size)) sizes.set(t.size, []);
+      sizes.get(t.size).push({ t, file });
+    }
+    for (const copies of sizes.values()) if (copies.length > 1 && copies.some(({ t }) => cloud.canDeleteTrack(t, { ifUnchanged: true }))) candidates.push(copies);
+  }
+  return candidates;
+}
+
 function viewDuplicates() {
   if (!devOn()) return show(empty('settings', 'Solo en modo desarrollador', 'Activa el modo desarrollador en Ajustes para revisar las canciones repetidas.', `<a class="btn primary" href="#/ajustes/desarrollador">Ir a Ajustes</a>`));
   const groups = lib.findDuplicates(dupKeep);
-  const extra = groups.flatMap(g => g.tracks.slice(1));
   const ignored = (S.settings.dupIgnore || []).length;
   const back = ignored ? `<p class="muted" style="margin-top:18px">${plural(ignored, 'grupo marcado', 'grupos marcados')} como «no son repetidas». <button class="chip" data-act="dup-unignore">Volver a revisarlos</button></p>` : '';
-  if (!groups.length) return show(`<div class="head"><h1>Canciones repetidas</h1></div>${empty('heart', 'No hay canciones repetidas', 'Ninguna canción de tu biblioteca tiene el mismo título y los mismos artistas que otra.', `<a class="btn" href="#/ajustes/desarrollador">Volver a Ajustes</a>`)}${back}`);
-  const inCloud = extra.filter(t => t.cloudName).length;
+  if (!groups.length) return show(`<div class="head"><h1>Canciones repetidas</h1></div>${empty('heart', 'No hay posibles repetidas', 'La lista agrupa canciones con el mismo título y artistas.', `<a class="btn" href="#/ajustes/desarrollador">Volver a Ajustes</a>`)}${back}`);
+  const canCompare = duplicateCandidates(groups).length > 0;
   show(`<div class="head"><h1>Canciones repetidas</h1></div>
-    <div class="panel"><p style="margin-top:0">${plural(groups.length, 'canción tiene', 'canciones tienen')} más de una copia. De cada una se conserva la copia con portada; si todas la tienen (o ninguna), la más reciente. Toca «Conservar» para elegir otra.</p>
-      <p>Las playlists, los «me gusta» y las escuchas de las copias borradas pasan a la que se conserva.${inCloud ? ` ${plural(inCloud, 'copia está', 'copias están')} en la nube y se ${inCloud === 1 ? 'borrará' : 'borrarán'} también de su bucket.` : ''}</p>
-      <div class="actions"><button class="btn danger" data-act="dup-auto">${icon('trash')}Borrar ${plural(extra.length, 'copia repetida', 'copias repetidas')}</button></div></div>
-    ${groups.map(g => `<section class="dup-group"><div class="dup-head"><b>${esc(g.tracks[0].title)}</b><small>${esc(artistsOf(g.tracks[0]).join(', '))} · ${g.tracks.length} copias</small>
+    <div class="panel"><p style="margin-top:0">${plural(groups.length, 'grupo para revisar', 'grupos para revisar')}. El título y los artistas pueden coincidir en grabaciones distintas. Para borrar en bloque, Fiora lee los archivos del mismo tamaño y solo propone copias idénticas que tienes permiso para borrar.</p>
+      <p>La copia que se conserve recibe las playlists, los «me gusta» y las escuchas. Toca «Preferir» para elegir cuál conservar si coinciden.</p>
+      ${canCompare ? `<div class="actions"><button class="btn" data-act="dup-auto" ${dupScan ? 'disabled' : ''}>${icon('sync')}Comprobar copias</button></div>` : '<p>Ahora mismo no hay archivos del mismo tamaño que se puedan comprobar y borrar en bloque.</p>'}</div>
+    ${groups.map(g => `<section class="dup-group"><div class="dup-head"><b>${esc(g.tracks[0].title)}</b><small>${esc(artistsOf(g.tracks[0]).join(', '))} · ${g.tracks.length} canciones</small>
       <button class="chip" data-act="dup-ignore" data-key="${esc(g.key)}">No son repetidas</button></div>${rows(g.tracks, { dup: g.key })}</section>`).join('')}
     ${back}`);
 }
 
 /**
  * Borra canciones para siempre: de la biblioteca, de este dispositivo y, si están en la nube, de su bucket.
- * `keepOf` (id -> pista) indica a qué copia pasan las playlists, «me gusta» y escuchas de cada una.
+ * `keepOf` reúne la copia que se conserva y los archivos comprobados antes de confirmar.
  */
 async function deleteForever(list, keepOf = null) {
   const note = toast('Borrando…', 0);
   const gone = new Set(), fails = [];
   for (let i = 0; i < list.length; i++) {
-    const t = list[i];
+    let t = list[i];
     note.set(`Borrando ${i + 1} de ${list.length}: ${t.title}`);
     try {
-      if (t.cloudName && cloud.configured()) await cloud.deleteRemote(t);   // solo en buckets propios; si no, lanza
-      const keep = keepOf?.get(t.id);
+      const plan = keepOf?.get(t.id);
+      let keep, etag = '';
+      if (plan) {
+        t = S.tracks.get(t.id) || t;
+        keep = S.tracks.get(plan.keepId);
+        if (!S.tracks.has(t.id) || !keep || cloud.duplicateFileKey(t) !== plan.file || cloud.duplicateFileKey(keep) !== plan.keepFile || !cloud.canDeleteTrack(t, { ifUnchanged: true })) throw new Error('la copia o su permiso de borrado ha cambiado');
+        const kept = await cloud.duplicateFingerprint(keep);
+        const copy = await cloud.duplicateFingerprint(t);
+        if (kept?.digest !== plan.digest || copy?.digest !== plan.digest || (t.cloudName && !copy.etag)) throw new Error('los archivos ya no se pueden confirmar como idénticos');
+        etag = copy.etag;
+      }
+      if (t.cloudName) await cloud.deleteRemote(t, etag);
       if (keep && S.tracks.has(keep.id)) await lib.mergeInto(t, keep);
       await lib.removeTrack(t.id);
       gone.add(t.id);
@@ -2416,8 +2518,8 @@ function trackMenu(t, o = {}, i = -1) {
     !lib_ && { icon: 'library', label: 'Añadir a mi biblioteca', fn: async () => { await saveToLibrary([t]); toast('Añadida a tu biblioteca'); } },
     lib_ && { icon: 'list', label: 'Añadir a playlist…', fn: () => addToPlaylist([t]) },
     lib_ && devOn() && { icon: 'edit', label: 'Editar metadatos', fn: () => editTrack(t) },
-    lib_ && devOn() && aiIsReady() && !t.coverId && !t.coverUrl && { icon: 'disc', label: 'Buscar portada', fn: () => findCovers([t]) },
-    lib_ && devOn() && aiIsReady() && needsAlbum(t) && { icon: 'library', label: 'Buscar álbum', fn: () => findAlbums([t]) },
+    lib_ && devOn() && needsCover(t) && { icon: 'disc', label: 'Buscar portada', fn: () => findCovers([t]) },
+    lib_ && devOn() && needsAlbum(t) && { icon: 'library', label: 'Buscar álbum', fn: () => findAlbums([t]) },
     lib_ && devOn() && { icon: 'edit', label: 'Corregir título', fn: () => findTitles([t], { review: true }) },
     lib_ && { icon: 'heart', label: isFav(t.id) ? 'Quitar de favoritas' : 'Me gusta', fn: () => toggleFav(t.id) },
     !t.radio && { icon: 'note', label: 'Sobre esta canción', fn: () => songSheet(t) },
@@ -2436,7 +2538,7 @@ function trackMenu(t, o = {}, i = -1) {
     lib_ && t.hasBlob && !t.cloudName && cloud.uploadTarget() && { icon: 'cloudUp', label: 'Subir a la nube', fn: () => uploadTo([t]) },
     t.link && /^https:\/\//.test(t.link) && { icon: 'compass', label: `Ver origen y licencia${t.license ? ` (${t.license})` : ''}`, fn: () => window.open(t.link, '_blank', 'noopener') },
     ...(o.playlist && lib_ ? PL.menuItems(t, o.playlist) : []),
-    lib_ && devOn() && cloud.ownsTrack(t) && {
+    lib_ && devOn() && t.cloudName && cloud.canDeleteTrack(t) && {
       icon: 'trash', label: 'Borrar también de la nube', danger: true, fn: async () => { if (await confirmDelete(t)) deleteForever([t]); },
     },
     lib_ && {
@@ -2598,24 +2700,54 @@ const ACTIONS = {
     refresh();
   },
   async 'dup-auto'() {
-    if (!devOn()) return;
-    const groups = lib.findDuplicates(dupKeep);
+    if (!devOn() || dupScan) return;
+    const groups = duplicateCandidates(lib.findDuplicates(dupKeep));
+    if (!groups.length) return;
+    dupScan = true;
+    const note = toast('Comprobando el contenido de los archivos…', 0);
     const keepOf = new Map(), list = [];
-    for (const g of groups) for (const t of g.tracks.slice(1)) { list.push(t); keepOf.set(t.id, g.tracks[0]); }
-    if (!list.length) return;
-    const inCloud = list.filter(t => t.cloudName).length;
-    if (!(await confirmDlg(`¿Borrar ${plural(list.length, 'copia repetida', 'copias repetidas')}?`,
-      `Se conserva una copia de cada canción.${inCloud ? ` ${plural(inCloud, 'copia está', 'copias están')} en la nube: se ${inCloud === 1 ? 'borrará' : 'borrarán'} también del bucket y desaparecerá${inCloud === 1 ? '' : 'n'} en todos tus dispositivos.` : ''} No se puede deshacer.`, 'Borrar'))) return;
-    await deleteForever(list, keepOf);
+    let unchecked = 0;
+    try {
+      for (const copies of groups) {
+        const matches = new Map();
+        for (const { t, file } of copies) {
+          note.set(`Comprobando «${t.fileName || t.title}»…`);
+          const fingerprint = await cloud.duplicateFingerprint(t).catch(() => null);
+          if (!fingerprint) { unchecked++; continue; }
+          if (!matches.has(fingerprint.digest)) matches.set(fingerprint.digest, []);
+          matches.get(fingerprint.digest).push({ t, file, etag: fingerprint.etag });
+        }
+        for (const [digest, exact] of matches) {
+          if (exact.length < 2) continue;
+          const preferred = dupKeep[lib.dupKey(exact[0].t)];
+          const keep = exact.find(({ t }) => t.id === preferred) || exact.find(({ t }) => cloud.canDeleteTrack(t)) || exact[0];
+          for (const { t, file, etag } of exact) {
+            if (t.id === keep.t.id || !cloud.canDeleteTrack(t, { ifUnchanged: true })) continue;
+            if (t.cloudName && !etag) { unchecked++; continue; }
+            list.push(t);
+            keepOf.set(t.id, { keepId: keep.t.id, keepFile: keep.file, file, digest });
+          }
+        }
+      }
+      const skipped = unchecked ? ` ${plural(unchecked, 'archivo quedó', 'archivos quedaron')} sin comprobar.` : '';
+      if (!list.length) { note.done(`No se encontraron copias idénticas que se puedan borrar.${skipped}`, 7000); return; }
+      note.done('');
+      const inCloud = list.filter(t => t.cloudName).length;
+      if (await confirmDlg(`¿Borrar ${plural(list.length, 'copia idéntica', 'copias idénticas')}?`,
+        `Se conserva al menos un ejemplar de cada archivo comprobado.${inCloud ? ` ${plural(inCloud, 'copia se borrará', 'copias se borrarán')} de su bucket.` : ''}${skipped} El borrado es definitivo.`, 'Borrar')) await deleteForever(list, keepOf);
+    } finally {
+      dupScan = false;
+      refresh();
+    }
   },
   async 'oci-forget'() {
     await oci.forget();
-    S.settings.dev = false; await saveKV('settings', false);
-    toast('Clave de Oracle quitada de este dispositivo: el modo desarrollador queda desactivado'); refresh();
+    if (!devReady()) { S.settings.dev = false; await saveKV('settings', false); }
+    toast(devReady() ? 'Clave de Oracle quitada de este dispositivo. El bucket S3 conserva sus permisos.' : 'Clave de Oracle quitada de este dispositivo. Modo desarrollador desactivado.'); refresh();
   },
   async 'oci-recheck'() {
     const t = toast('Comprobando la clave con Oracle…', 0);
-    try { const own = await cloud.verifyKey(); t.done(own.length ? 'Clave comprobada' : 'La clave no tiene permiso sobre ningún bucket conectado', 6000); }
+    try { const own = await cloud.verifyKey(); t.done(own.length ? 'Escritura y borrado comprobados en Oracle' : 'Conecta un bucket de Oracle con una URL que permita escribir', 6000); }
     catch (e) { t.done(e.message, 9000); }
     refresh();
   },
@@ -2650,11 +2782,11 @@ const ACTIONS = {
     loadShares();
   },
   async 'oci-purge'() {
-    if (!devReady() || !(await confirmDlg('¿Borrar los archivos vacíos?', 'Se buscarán en tus buckets los archivos de audio vacíos (canciones borradas antes de añadir la clave) y se eliminarán de Oracle.', 'Borrar'))) return;
+    if (!cloud.buckets().some(cloud.canDeleteBucket) || !(await confirmDlg('¿Borrar los archivos vacíos?', 'Se eliminarán los archivos de audio de cero bytes en los buckets de Oracle y S3 con permiso de borrado comprobado.', 'Borrar'))) return;
     const t = toast('Buscando archivos vacíos…', 0);
     try {
       const n = await cloud.purgeEmpty((i, name) => t.set(`Borrando ${i}: ${name.split('/').pop()}`));
-      t.done(n ? `${plural(n, 'archivo borrado', 'archivos borrados')} de Oracle` : 'No había archivos vacíos', 5000);
+      t.done(n ? `${plural(n, 'archivo borrado', 'archivos borrados')} de los buckets` : 'No había archivos vacíos', 5000);
     } catch (e) { t.done(e.message, 9000); }
   },
   async 'preset-remove'(el) {
@@ -2665,21 +2797,26 @@ const ACTIONS = {
   async 'ai-covers'() {
     if (!devOn()) return;
     const list = everyTrack().filter(needsCover);
-    const service = aiNames();
+    const withAi = aiIsReady() ? ` Si faltan datos para encontrar una portada, se enviarán el título, los artistas, el álbum y el año a ${aiNames()} con tu clave (puede tener un coste).` : '';
     if (!list.length || !(await confirmDlg(`¿Buscar la portada de ${plural(list.length, 'canción', 'canciones')}?`,
-      `Se enviarán el título, los artistas, el álbum y el año de cada canción a ${service} con tu clave (puede tener un coste en tu cuenta), y el título, el nombre del disco y del artista a Apple (iTunes, para identificar el disco, a través del proxy de tu proyecto de Supabase), a YouTube Music (a través de Piped) y a MusicBrainz para descargar la portada. Si no hay portada del disco, se usa una del mismo álbum o artista, o se genera una. Se escriben en los archivos y se suben a la nube.`, 'Buscar portadas'))) return;
-    findCovers(list);
+      `Se buscará el disco por título y artista en Apple (iTunes), YouTube Music y MusicBrainz.${withAi} Si no hay portada del disco, se usa una del mismo álbum o artista, o se genera una. Las portadas se guardan en los archivos compatibles con acceso de escritura.`, 'Buscar portadas'))) return;
+    await findCovers(list);
   },
   async 'ai-all'() {
-    if (!devOn()) return;
+    if (!devOn() || !aiIsReady()) return;
+    if (completingAll) return toast('Ya hay un proceso de completar la biblioteca en curso');
     const n = [everyTrack().filter(titlePending).length, everyTrack().filter(albumPending).length, everyTrack().filter(needsCover).length, everyTrack().filter(needsTags).length];
     if (!n.some(Boolean)) return;
     const service = aiNames();
     const text = `Se hace en cuatro pasos, cada uno con lo que dejó el anterior: ${[n[0] && `títulos de ${plural(n[0], 'canción', 'canciones')} sin revisar`, n[1] && `álbum de ${n[1]}`, n[2] && `portada de ${n[2]}`, n[3] && `géneros y lo que transmite de ${n[3]}`].filter(Boolean).join(', ')} (el número puede cambiar al ir completándose). Títulos, álbumes y portadas se buscan primero en Apple (iTunes), YouTube Music y MusicBrainz, sin IA; a ${service} solo van las que no aparecen y el etiquetado, con tu clave (puede tener un coste en tu cuenta). Al final todo se escribe en los archivos y se sube a la nube.`;
-    const pick = n[0]
-      ? await choiceDlg('¿Completar lo que falta?', `${text} Puedes revisar los títulos antes de que se cambien.`, [['review', 'Revisar los títulos'], ['direct', 'Completar sin revisar', true]])
-      : (await confirmDlg('¿Completar lo que falta?', text, 'Completar')) && 'direct';
-    if (pick) completeAll({ review: pick === 'review' });
+    completingAll = true;
+    try {
+      const pick = n[0]
+        ? await choiceDlg('¿Completar lo que falta?', `${text} Puedes revisar los títulos antes de que se cambien.`, [['review', 'Revisar los títulos'], ['direct', 'Completar sin revisar', true]])
+        : (await confirmDlg('¿Completar lo que falta?', text, 'Completar')) && 'direct';
+      if (pick) { refresh(); await completeAll({ review: pick === 'review' }); }
+    } catch (e) { toast(`El proceso se detuvo. ${e.message}`, 10000); }
+    finally { completingAll = false; refresh(); }
   },
   'artists-fix'() { if (devOn()) { artistQ = ''; artistsSheet(); } },
   'artist-rename'(el) { if (devOn()) renameArtist(el.dataset.name, !!el.closest('#sheet')); },
@@ -2699,10 +2836,10 @@ const ACTIONS = {
   async 'ai-albums'() {
     if (!devOn()) return;
     const list = everyTrack().filter(albumPending);
-    const service = aiNames();
+    const withAi = aiIsReady() ? ` Solo las que no aparezcan se envían a ${aiNames()} con tu clave (puede tener un coste), y lo que proponga se comprueba en esos catálogos antes de ponerlo.` : '';
     if (!list.length || !(await confirmDlg(`¿Buscar el álbum de ${plural(list.length, 'canción', 'canciones')}?`,
-      `Primero se busca cada canción, por su título y artista, en Apple (iTunes) y MusicBrainz. Solo las que no aparezcan se envían a ${service} con tu clave (puede tener un coste en tu cuenta), y lo que proponga se comprueba en esos catálogos antes de ponerlo. Los álbumes se escriben en los archivos y se suben a la nube.`, 'Buscar álbumes'))) return;
-    findAlbums(list);
+      `Primero se busca cada canción, por su título y artista, en Apple (iTunes) y MusicBrainz.${withAi} Los álbumes se guardan en los archivos compatibles con acceso de escritura.`, 'Buscar álbumes'))) return;
+    await findAlbums(list);
   },
   async 'ai-tag-all'() {
     if (!devOn()) return;
@@ -2816,9 +2953,9 @@ document.addEventListener('submit', async e => {
       const file = form.pem.files[0];
       if (!file) throw new Error('Elige el archivo .pem de la clave privada');
       await oci.save(cfg, await oci.importPem(await file.text()));
-      try { if (!(await cloud.verifyKey()).length) throw new Error('La clave no tiene permiso sobre ningún bucket conectado'); }
+      try { if (!(await cloud.verifyKey()).length) throw new Error('Conecta un bucket de Oracle que permita escribir y borrar'); }
       catch (err) { await oci.forget(); throw err; }
-      t.done('Clave de Oracle conectada: ya puedes activar el modo desarrollador y compartir tu bucket', 6000);
+      t.done('Clave de Oracle conectada. Ya puedes activar el modo desarrollador.', 6000);
       refresh();
     } catch (err) { t.done(err.message, 9000); }
   }
@@ -2841,7 +2978,7 @@ document.addEventListener('submit', async e => {
     const t = toast('Comprobando el bucket…', 0);
     try {
       const b = await cloud.addS3Bucket(form.name.value, { endpoint: form.endpoint.value, bucket: form.bucket.value, keyId: form.keyId.value, secret: form.secret.value });
-      t.done(b.rw ? 'Bucket conectado: tu clave puede escribir, así que es tuyo' : 'Bucket conectado en solo lectura (la clave no puede escribir)', 6000);
+      t.done(b.rw ? (b.canDelete ? 'Bucket conectado. Escritura y borrado comprobados.' : 'Bucket conectado. Escritura comprobada.') : 'Bucket conectado en solo lectura', 6000);
       cloudSync();
     } catch (err) { t.done(err.message, 9000); }
   }
@@ -2859,12 +2996,13 @@ document.addEventListener('submit', async e => {
   }
   if (kind === 's3-ro-link') {
     const b = cloud.buckets().find(x => x.id === form.dataset.bid);
-    if (!b) return;
+    if (!b || !cloud.owns(b)) return;
     const ro = { ...b, keyId: form.keyId.value.trim(), secret: form.secret.value.trim() };
     const t = toast('Comprobando la clave…', 0);
     try {
+      if (ro.keyId === b.keyId) throw new Error('La clave que conectaste puede escribir. Introduce la clave de solo lectura que creaste en el proveedor');
       await s3.list(ro);
-      if (await s3.canWrite(ro)) throw new Error('Esa clave puede escribir en el bucket: para compartir, crea una de solo lectura');
+      await s3.verifyReadOnly(ro);
       const who = form.who.value.trim() || 'esa persona';
       t.done();
       form.reset();
@@ -3239,7 +3377,7 @@ document.addEventListener('change', async e => {
   if (e.target.matches?.('[data-ai-provider]')) { e.target.form.dataset.sent = '1'; aiConf().provider = e.target.value; await saveKV('settings', false); return refresh(); }
   const key = e.target.dataset?.toggle;
   if (!key) return;
-  if (key === 'dev' && e.target.checked && !devReady()) { e.target.checked = false; return toast('El modo desarrollador necesita la clave de API de Oracle con permiso sobre un bucket conectado', 6000); }
+  if (key === 'dev' && e.target.checked && !devReady()) { e.target.checked = false; return toast('El modo desarrollador necesita un bucket de Oracle o S3 con escritura comprobada', 6000); }
   S.settings[key] = e.target.checked;
   S.settings[key + 'At'] = Date.now();
   await saveKV('settings', false);
@@ -3280,11 +3418,17 @@ async function accountSync() {
   if (!account.user() || !navigator.onLine) return;
   try { await account.sync(); } catch (e) { console.warn('Cuenta sin sincronizar', e); }
 }
+async function verifyCloudAccess(recheckOracle = false) {
+  if (!navigator.onLine) return;
+  const pending = cloud.verifySavedS3Access().catch(e => console.warn('Permisos de S3', e));
+  if (oci.configured() && (recheckOracle || !S.settings.oci.verified?.length)) await cloud.verifyKey().catch(e => console.warn('Clave de Oracle', e));
+  await pending;
+  refresh();
+}
 on('account', refresh);
 on('cloud-changed', async () => {
-  // Buckets que llegan de la cuenta: se comprueba en cuáles tiene permiso la clave de este dispositivo.
-  if (oci.configured() && navigator.onLine) await cloud.verifyKey().catch(e => console.warn('Clave de Oracle', e));
-  refresh(); cloudSync(true);
+  await verifyCloudAccess(true);
+  cloudSync(true);
 });
 on('volume', v => { player.applyVolume(v); });
 
@@ -3316,9 +3460,10 @@ async function start() {
     if (pw) account.setPassword(pw).then(() => toast('Contraseña cambiada')).catch(e => toast(e.message, 6000));
   }
   accountSync();
+  verifyCloudAccess();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(e => console.warn('Sin modo offline', e));
   cloudSync(true);
-  addEventListener('online', () => { accountSync(); cloudSync(true); });
+  addEventListener('online', () => { accountSync(); verifyCloudAccess(); cloudSync(true); });
   // En el móvil la app suele quedarse en segundo plano días enteros sin volver a arrancar: se
   // sincroniza al volver a ella y, mientras está abierta, cada 5 minutos.
   const autoSync = () => {

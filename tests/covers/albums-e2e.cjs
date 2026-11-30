@@ -31,14 +31,14 @@ function song(file, tags, freq) {
 }
 // En la raíz del bucket: sin carpeta de la que sacar el álbum.
 const FILES = {
-  'ROSALÍA - DESPECHÁ.mp3': song('a.mp3', { title: 'DESPECHÁ', artist: 'ROSALÍA' }, 300),                       // Apple la tiene
+  'ROSALÍA - DESPECHÁ.mp3': song('a.mp3', { title: 'DESPECHÁ', artist: 'ROSALÍA', album_artist: 'Crédito del archivo' }, 300),
   'Grupo Raro/Sueltas/Grupo Raro - Canción Escondida.flac': song('b.flac', { title: 'Canción Escondida', artist: 'Grupo Raro' }, 350), // solo MusicBrainz
   'Solista - Hit.mp3': song('c.mp3', { title: 'Hit', artist: 'Solista', date: '1999' }, 400),                      // single y álbum: gana el álbum
   'Track 05.mp3': song('d.mp3', { title: 'Track 05' }, 450),                                                       // nadie sabe nada
   'Luz de Luna.mp3': song('e.mp3', { title: 'Luz de Luna', artist: 'Unknown Artist' }, 500),                        // la IA sabe el artista; Apple lo confirma
   'Banda X - Inventada.mp3': song('f.mp3', { title: 'Inventada', artist: 'Banda X' }, 550),                         // la IA se lo inventa: no se pone
 };
-const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 2005 }, inventada: { album: 'Disco Falso', artist: 'Banda X', year: 2010 } };
+const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 2005 }, inventada: { album: 'Disco Falso', artist: 'Otra Banda X', year: 2010 } };
 
 (async () => {
   await fetch(ORACLE + '/__reset');
@@ -63,10 +63,11 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
   await routeItunes(ctx, SB, ({ term }) => {
     appleTerms.push(term);
     const R = [];
-    if (/ROSALÍA DESPECHÁ/i.test(term)) R.push({ trackName: 'DESPECHÁ', artistName: 'ROSALÍA', collectionName: 'MOTOMAMI +', releaseDate: '2022-07-28T07:00:00Z', trackNumber: 17 });
+    if (/ROSALÍA DESPECHÁ/i.test(term)) R.push({ trackName: 'DESPECHÁ', artistName: 'ROSALÍA', collectionName: 'MOTOMAMI +', collectionArtistName: 'Crédito de Apple', releaseDate: '2022-07-28T07:00:00Z', trackNumber: 17 });
     if (/Solista Hit/i.test(term)) R.push({ trackName: 'Hit', artistName: 'Solista', collectionName: 'Hit - Single', releaseDate: '1998-01-01T00:00:00Z', trackNumber: 1 },
       { trackName: 'Hit', artistName: 'Solista', collectionName: 'Grandes Éxitos', releaseDate: '1999-05-01T00:00:00Z', trackNumber: 3 });
     if (/Lunares Luz de Luna/i.test(term)) R.push({ trackName: 'Luz de Luna', artistName: 'Lunares', collectionName: 'Noches', releaseDate: '2005-03-01T00:00:00Z', trackNumber: 4 });
+    if (/Banda X Inventada/i.test(term)) R.push({ trackName: 'Inventada', artistName: 'Otra Banda X', collectionName: 'Disco Falso' });
     return R;
   });
   await ctx.route('https://musicbrainz.org/**', route => {
@@ -121,6 +122,7 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
   all = await tracks();
   const by = t => all.find(x => x.title === t) || {};
   check(by('DESPECHÁ').album === 'MOTOMAMI +' && by('DESPECHÁ').year === 2022 && by('DESPECHÁ').trackNo === 17, `2. Apple: DESPECHÁ → «${by('DESPECHÁ').album}» (2022, pista 17)`);
+  check(by('DESPECHÁ').albumArtist === 'Crédito del archivo', '   El artista del álbum ya editado tiene prioridad sobre el catálogo');
   check(by('Canción Escondida').album === 'Rarezas' && by('Canción Escondida').year === 2001, `   MusicBrainz, sin recopilatorios: Canción Escondida → «${by('Canción Escondida').album}» (2001)`);
   check(by('Hit').album === 'Grandes Éxitos' && by('Hit').year === 1999, `   Entre single y álbum, el álbum: Hit → «${by('Hit').album}» (el año del archivo se respeta)`);
   check(by('Luz de Luna').album === 'Noches' && by('Luz de Luna').albumArtist === 'Lunares', '3. Con IA y confirmado en Apple: Luz de Luna → «Noches» (artista del álbum: Lunares)');
@@ -132,7 +134,7 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
   const obj = await (await fetch(OWNER_PAR + encodeURIComponent('ROSALÍA - DESPECHÁ.mp3'))).arrayBuffer();
   const f = path.join(TMP, 'subido.mp3'); fs.writeFileSync(f, Buffer.from(obj));
   const tags = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_format', '-of', 'json', f]).toString()).format.tags || {};
-  check(tags.album === 'MOTOMAMI +' && /2022/.test(tags.date || '') && tags.track === '17' && tags.title === 'DESPECHÁ', `5. El álbum se escribe en el archivo y se sube a la nube: ${JSON.stringify({ album: tags.album, date: tags.date, track: tags.track })}`);
+  check(tags.album === 'MOTOMAMI +' && /2022/.test(tags.date || '') && tags.track === '17' && tags.title === 'DESPECHÁ' && tags.album_artist === 'Crédito del archivo', `5. El álbum se escribe en la nube y conserva el crédito original: ${JSON.stringify({ album: tags.album, albumArtist: tags.album_artist, track: tags.track })}`);
 
   // --- después
   await page.goto(APP + '#/inicio'); await page.goto(APP + '#/ajustes/desarrollador'); await page.waitForSelector('[data-act="ai-albums"]');
@@ -167,6 +169,27 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
   await page.click('#lib-list .row [data-act="more"]'); await page.waitForSelector('#sheet .menu');
   await page.click('#sheet .menu button:has-text("Buscar álbum")');
   check(await until(async () => [...(await import('./js/store.js')).S.tracks.values()].some(t => t.title === 'DESPECHÁ' && t.album === 'MOTOMAMI +'), null, 30000), '7. Aunque la clave de IA no se pueda leer, el álbum se busca en los catálogos (antes se paraba sin buscar)');
+  await until(async () => { const st = await import('./js/store.js'); return [...st.S.tracks.values()].every(t => !st.fileOutdated(t)); }, null, 30000);
+
+  // Los dos accesos siguen disponibles con todos los servicios de IA desactivados.
+  const aiCount = aiSongs.length;
+  await page.evaluate(async () => {
+    const st = await import('./js/store.js');
+    st.S.settings.ai.order = [];
+    await st.saveKV('settings', false);
+    const t = [...st.S.tracks.values()].find(x => x.title === 'DESPECHÁ');
+    await st.setEdit(t, { album: '', albumTried: false });
+  });
+  await page.fill('#lib-q', 'DESPECHÁ');
+  await page.click('#lib-list .row [data-act="more"]');
+  const noAiMenu = await page.$$eval('#sheet .menu button span', l => l.map(x => x.textContent));
+  check(noAiMenu.includes('Buscar álbum') && noAiMenu.includes('Buscar portada'), '8. El menú individual ofrece buscar álbum y portada sin IA');
+  await page.keyboard.press('Escape');
+  await page.goto(APP + '#/ajustes/desarrollador');
+  check(!!(await page.$('[data-act="ai-covers"]')) && !(await page.$('[data-act="ai-all"]')), '   El panel ofrece las búsquedas sin un proveedor de IA');
+  await page.click('[data-act="ai-albums"]');
+  await page.click('#sheet[open] button:has-text("Buscar álbumes")');
+  check(await until(async () => [...(await import('./js/store.js')).S.tracks.values()].some(t => t.title === 'DESPECHÁ' && t.album === 'MOTOMAMI +'), null, 30000) && aiSongs.length === aiCount, '   El botón encuentra y guarda el álbum consultando solo los catálogos');
 
   check(!directApple.length, `Ninguna consulta directa del navegador a Apple (${directApple.length})`);
   check(!errs.length, 'Sin errores de JavaScript' + (errs.length ? `: ${errs.slice(0, 3).join(' | ')}` : ''));

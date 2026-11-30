@@ -84,9 +84,9 @@ export function presign(b, method, key = '', query = {}, { expires = 86400, now 
 export const objectUrl = (b, name, method = 'GET') => presign(b, method, name);
 
 // ------------------------------------------------------------ operaciones
-const errorOf = async (r, what) => {
-  let code = '';
-  try { code = (/<Code>([^<]+)<\/Code>/.exec(await r.text()) || [])[1] || ''; } catch { /* sin cuerpo */ }
+const errorCode = async r => (/<Code>([^<]+)<\/Code>/.exec(await r.text().catch(() => '')) || [])[1] || '';
+const errorOf = async (r, what, code = null) => {
+  code ??= await errorCode(r);
   if (r.status === 403 && /SignatureDoesNotMatch|InvalidAccessKeyId|AccessDenied/.test(code || 'AccessDenied'))
     return new Error(`La nube no aceptó la clave al ${what} (${code || 403}). Revisa el id y el secreto de la clave, el nombre del bucket y la hora del dispositivo.`);
   return new Error(`La nube respondió ${r.status}${code ? ` ${code}` : ''} al ${what}`);
@@ -114,19 +114,43 @@ export async function put(b, name, body, type = 'application/octet-stream') {
   if (!r.ok) throw await errorOf(r, 'subir el archivo');
   return r;
 }
-export async function del(b, name) {
-  const r = await fetch(presign(b, 'DELETE', name), { method: 'DELETE' });
+export async function del(b, name, etag = '') {
+  const r = await fetch(presign(b, 'DELETE', name), { method: 'DELETE', ...(etag ? { headers: { 'If-Match': etag } } : {}) });
   if (!r.ok && r.status !== 404) throw await errorOf(r, 'borrar el archivo');
 }
-/** ¿Puede escribir esta clave? Se prueba subiendo y borrando un archivo pequeño. */
-export async function canWrite(b) {
-  const probe = '_fiora/acceso.txt';
-  try {
-    const r = await fetch(presign(b, 'PUT', probe), { method: 'PUT', body: 'Fiora comprueba si esta clave puede escribir.', headers: { 'Content-Type': 'text/plain' } });
-    if (!r.ok) return false;
-  } catch { return false; }
-  await del(b, probe).catch(() => {});
-  return true;
+/** Una comprobación solo da false si S3 ha denegado expresamente la operación. */
+async function probeAccess(b, method, name, body) {
+  const what = method === 'PUT' ? 'comprobar escritura' : 'comprobar borrado';
+  let r;
+  try { r = await fetch(presign(b, method, name), { method, body, cache: 'no-store' }); }
+  catch { throw new Error(`No se pudo ${what} en el bucket. Revisa la conexión y la regla CORS.`); }
+  if (r.ok) return true;
+  const code = await errorCode(r);
+  if (r.status === 403 && code === 'AccessDenied') return false;
+  throw await errorOf(r, what, code);
+}
+
+/** Comprueba por separado la escritura y el borrado con un objeto propio de esta comprobación. */
+export async function checkAccess(b) {
+  const name = `_fiora/acceso-${crypto.randomUUID()}.txt`;
+  const write = await probeAccess(b, 'PUT', name, 'Fiora comprueba los permisos de esta clave.');
+  let conditionalDelete = false;
+  if (write) {
+    // Algunos proveedores compatibles con S3 ignoran If-Match. Compruébalo con el objeto de prueba.
+    const r = await fetch(presign(b, 'DELETE', name), {
+      method: 'DELETE', headers: { 'If-Match': `"${crypto.randomUUID()}"` }, cache: 'no-store',
+    }).catch(() => null);
+    if (r?.ok) return { write, remove: true, conditionalDelete };
+    conditionalDelete = !r || r.status === 429 || r.status >= 500 ? null : r.status === 412;
+  }
+  try { return { write, remove: await probeAccess(b, 'DELETE', name), conditionalDelete }; }
+  catch (e) { if (!write) throw e; return { write, remove: null, conditionalDelete: null }; }
+}
+
+/** Solo prepara el enlace si se han denegado ambas operaciones con la clave proporcionada. */
+export async function verifyReadOnly(b) {
+  const { write, remove } = await checkAccess(b);
+  if (write || remove !== false) throw new Error('La clave debe tener únicamente permisos de lectura en el proveedor para preparar el enlace');
 }
 
 // ------------------------------------------------------------ conectar

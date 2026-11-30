@@ -16,9 +16,9 @@
 // como {kind: 's3', endpoint, bucket, region, keyId, secret, rw} y cada petición va prefirmada; son
 // «tuyos» si su clave puede escribir (rw).
 import * as db from './db.js';
-import { S, saveTrack, saveKV, emit, albumArtistOf, fileSig, tagFields, fileOutdated } from './store.js';
+import { S, saveTrack, saveKV, emit, albumArtistOf, fileSig, tagFields } from './store.js';
 import { buildTrack, trackId, rekey, setRemoteCover, moodsFrom } from './library.js';
-import { isAudioName, splitArtistTag, splitGenres, splitMoods } from './tags.js';
+import { isAudioName, shrinkCover, splitArtistTag, splitGenres, splitMoods } from './tags.js';
 import { wavToFlac } from './flac.js';
 import * as oci from './oci.js';
 import * as s3 from './s3.js';
@@ -36,16 +36,22 @@ const bucket = id => buckets().find(b => b.id === id) || buckets()[0];
 /** Bucket donde está el archivo de una pista. */
 export const trackBucket = t => (t.bucketId ? buckets().find(b => b.id === t.bucketId) : buckets()[0]) || null;
 
-// --- Buckets propios (con la clave de API de Oracle de este dispositivo) -----
-const keyOf = url => { try { const t = oci.target(url); return `${t.ns}/${t.bucket}`; } catch { return ''; } };
+// --- Permisos de los buckets en este dispositivo -----
+const keyOf = b => `${b.id}|${b.url}`;
 export const isS3 = b => b?.kind === 's3';
 /** ¿Se puede escribir en este bucket desde este dispositivo? (Oracle: con la clave de API; S3: si su clave escribe) */
-export const owns = b => !!b && (isS3(b) ? !!b.rw : oci.configured() && (S.settings.oci.own || []).includes(keyOf(b.url)));
+export const owns = b => !!b && (isS3(b) ? !!b.rw : oci.configured() && (S.settings.oci.verified || []).includes(keyOf(b)));
 export const ownedBuckets = () => buckets().filter(owns);
 export const ownsTrack = t => !!t.cloudName && owns(trackBucket(t));
+export const canDeleteBucket = b => owns(b) && (!isS3(b) || b.canDelete === true);
+export function canDeleteTrack(t, { ifUnchanged = false } = {}) {
+  if (!t.cloudName) return !!t.hasBlob;
+  const b = trackBucket(t);
+  return canDeleteBucket(b) && (!ifUnchanged || !isS3(b) || b.conditionalDelete === true);
+}
 /** Bucket al que se sube por defecto (solo uno propio), o null. */
 export const uploadTarget = () => { const own = ownedBuckets(); return own.find(b => b.id === S.settings.uploadBucket) || own[0] || null; };
-const readOnly = b => new Error(`${b ? `«${b.name}»` : 'Ese bucket'} es de solo lectura en este dispositivo: para cambiar sus archivos hace falta ${isS3(b) ? 'una clave del bucket con permiso de escritura' : 'la clave de API de Oracle de quien lo creó'}`);
+const readOnly = b => new Error(`${b ? `«${b.name}»` : 'Ese bucket'} es de solo lectura en este dispositivo. ${isS3(b) ? 'Comprueba que la clave del bucket tenga permiso de escritura.' : 'Comprueba que la URL de Oracle permita escribir y que la clave de API tenga permiso sobre ese bucket.'}`);
 
 /**
  * Comprueba con la clave de API sobre qué buckets conectados tiene permiso. Si no puede contactar
@@ -53,14 +59,17 @@ const readOnly = b => new Error(`${b ? `«${b.name}»` : 'Ese bucket'} es de sol
  */
 export async function verifyKey(only = null) {
   if (!oci.configured()) return [];
-  const own = new Set(S.settings.oci.own || []);
+  const settings = S.settings.oci;
+  const own = new Set(settings.verified || []);
   let firstError = null;
   for (const b of (only ? [only] : buckets()).filter(x => !isS3(x))) {
-    const k = keyOf(b.url);
-    try { await oci.check(b.url); own.add(k); }
-    catch (e) { if (e instanceof TypeError) continue; own.delete(k); firstError ||= e; }   // TypeError: sin red
+    const k = keyOf(b);
+    try { await oci.checkAccess(b.url); own.add(k); }
+    catch (e) { if (!(e instanceof TypeError || e.status === 429 || e.status >= 500)) own.delete(k); firstError ||= e; }
   }
-  S.settings.oci.own = [...own].filter(k => buckets().some(b => keyOf(b.url) === k));
+  if (S.settings.oci !== settings) return [];
+  delete settings.own;
+  settings.verified = [...own].filter(k => buckets().some(b => !isS3(b) && keyOf(b) === k));
   await saveKV('settings', false);
   const oracle = ownedBuckets().filter(b => !isS3(b));
   if (!only && !oracle.length && firstError) throw firstError;
@@ -89,7 +98,7 @@ const encodeName = name => name.split('/').map(encodeURIComponent).join('/');
 /** Dirección de un archivo del bucket para `method` (en S3, prefirmada; en Oracle, la de la PAR). */
 export const objectUrl = (name, bucketId, method = 'GET') => { const b = bucket(bucketId); return isS3(b) ? s3.objectUrl(b, name, method) : b.url + encodeName(name); };
 /** Borra un archivo: en S3 con su clave; en Oracle con la API (las PAR no permiten borrar). */
-const removeObject = (b, name) => (isS3(b) ? s3.del(b, name) : oci.deleteObject(b.url, name));
+const removeObject = (b, name, etag) => (isS3(b) ? s3.del(b, name, etag) : oci.deleteObject(b.url, name, etag));
 
 async function listObjects(b) {
   if (isS3(b)) return s3.list(b);
@@ -134,11 +143,27 @@ export async function addS3Bucket(name, f) {
   if (buckets().some(b => isS3(b) && b.endpoint === f.endpoint && b.bucket === f.bucket)) throw new Error('Ese bucket ya está conectado');
   const probe = { ...f, name: name || f.bucket };
   await s3.list(probe);
-  const rw = await s3.canWrite(probe);
-  const b = { id: 'b' + Date.now().toString(36), kind: 's3', name: String(name || '').trim() || f.bucket, ...f, rw };
+  const { write: rw, remove: canDelete, conditionalDelete } = await s3.checkAccess(probe);
+  const b = { id: 'b' + Date.now().toString(36), kind: 's3', name: String(name || '').trim() || f.bucket, ...f, rw, canDelete, conditionalDelete };
   S.settings.buckets = [...buckets(), b];
   await touchBuckets();
   return b;
+}
+
+/** Comprueba el borrado en buckets S3 guardados antes de validar ese permiso por separado. */
+export async function verifySavedS3Access() {
+  let changed = false;
+  for (const b of buckets().filter(b => isS3(b) && b.rw && (typeof b.canDelete !== 'boolean' || typeof b.conditionalDelete !== 'boolean'))) {
+    try {
+      const { write, remove, conditionalDelete } = await s3.checkAccess(b);
+      if (!buckets().includes(b)) continue;
+      b.rw = write;
+      b.canDelete = remove;
+      b.conditionalDelete = conditionalDelete;
+      changed = true;
+    } catch { /* la verificación se podrá repetir al volver a conectarse */ }
+  }
+  if (changed) await saveKV('settings', false);
 }
 
 /** Desconecta un bucket. No borra nada en la nube. */
@@ -357,19 +382,20 @@ export async function upload(t, bucketId, onStage = () => {}) {
  * Borra de su bucket el archivo de una pista (Oracle: con su API, porque las PAR no permiten borrar).
  * Solo en buckets propios: sin permiso de escritura no se toca nada.
  */
-export async function deleteRemote(t) {
+export async function deleteRemote(t, etag) {
   if (!t.cloudName) return null;
   const b = trackBucket(t);
   if (!b) throw new Error('El bucket de esta canción no está conectado');
   if (!owns(b)) throw readOnly(b);
-  await removeObject(b, t.cloudName);
+  if (!canDeleteTrack(t, { ifUnchanged: !!etag })) throw new Error(`No se ha comprobado el permiso de borrado necesario en «${b.name}»`);
+  await removeObject(b, t.cloudName, etag);
   return 'deleted';
 }
 
 /** Borra del todo los archivos de audio vacíos (canciones que versiones anteriores dejaban vacías al borrarlas). */
 export async function purgeEmpty(onProgress = () => {}) {
   let deleted = 0;
-  for (const b of ownedBuckets()) {
+  for (const b of buckets().filter(canDeleteBucket)) {
     const empty = (await listObjects(b)).filter(o => !o.size && isAudioName(o.name));
     for (const o of empty) { onProgress(deleted + 1, o.name); await removeObject(b, o.name); deleted++; }
   }
@@ -382,26 +408,43 @@ export async function purgeEmpty(onProgress = () => {}) {
  */
 export const canWriteFile = t => canWrite(t.fileName) && (t.cloudName ? ownsTrack(t) : !!t.hasBlob);
 
+/** Por qué una pista de la nube se excluye de la revisión de etiquetas. */
+export function cloudFileSkip(t) {
+  const b = trackBucket(t);
+  if (!b) return 'su bucket no está conectado';
+  if (!owns(b)) return `su bucket «${b.name}» es de solo lectura`;
+  if (!canWrite(t.fileName)) return `formato ${(t.fileName.match(/\.(\w+)$/) || [, '?'])[1].toUpperCase()} sin escritura de etiquetas`;
+  return '';
+}
+
 /**
  * Escribe los metadatos editados dentro del archivo de la canción y, si está en la nube, lo sube
  * en lugar del anterior. Como cambia el tamaño, cambia el id: playlists, me gusta, escuchas y
  * ediciones pasan al nuevo. Los demás dispositivos lo reconocen al sincronizar.
  */
-export async function writeFile(t, onStage = () => {}, fields = null) {
+const remoteWrites = new Map(), localWrites = new WeakMap();
+export function writeFile(t, onStage = () => {}, fields = null) {
+  const inCloud = !!t.cloudName;
+  const key = inCloud ? JSON.stringify([trackBucket(t)?.id || t.bucketId, t.cloudName]) : t;
+  const queue = inCloud ? remoteWrites : localWrites;
+  const prev = queue.get(key);
+  const job = (prev ? prev.catch(() => {}) : Promise.resolve()).then(() => writeFileNow(t, onStage, fields));
+  queue.set(key, job);
+  const cleanup = () => { if (queue.get(key) === job) queue.delete(key); };
+  job.then(cleanup, cleanup);
+  return job;
+}
+
+async function writeFileNow(t, onStage, fields) {
   const e = S.edits[t.id];
   if (!e && !fields) return false;
   if (t.cloudName && !ownsTrack(t)) throw readOnly(trackBucket(t));
-  const f = fields || tagFields(e);
+  const f = structuredClone(fields || tagFields(e));
+  const written = fileSig({ f });
+  if (written === '[]' || (!fields && e.fileSig === written)) return false;
+  const cover = await coverToWrite(t, f);
   onStage(t.hasBlob ? 'Preparando' : 'Descargando');
-  const blob = await fetchBlob(t);
-  let cover = null;
-  if (f.coverId) {
-    cover = await db.get('covers', f.coverId);
-    if (!cover && f.coverId[0] === 'u' && configured()) {
-      const r = await fetch(objectUrl(coverName(f.coverId), buckets()[0].id)).catch(() => null);
-      if (r?.ok) cover = await r.blob();
-    }
-  }
+  const blob = await fetchBlob(t, { remote: true });
   onStage('Escribiendo las etiquetas');
   const out = await writeTags(blob, t.fileName, f, cover);
   if (!out) throw new Error('Este formato no permite escribir etiquetas');
@@ -413,15 +456,16 @@ export async function writeFile(t, onStage = () => {}, fields = null) {
   }
   // Comprobación: se vuelve a leer el archivo (de la nube si se subió) y deben estar los cambios.
   onStage('Comprobando');
-  const got = await readFileTags(t.cloudName ? remoteReader(t, out.size, out.tagRange) : blobReader(out), out.size, t.fileName);
-  const wrong = mismatch(f, got);
+  const got = await readFileTags(t.cloudName ? remoteReader(t, out.size, out.tagRange) : blobReader(out), out.size, t.fileName, { cover: !!cover });
+  const wrong = mismatch(f, got) || await coverMismatch(cover, got);
   if (wrong) throw new Error(`al comprobar el archivo${t.cloudName ? ' de la nube' : ''} no aparece ${wrong}`);
   const keep = !!t.hasBlob;
   const newId = trackId(out.size, t.fileName);
   if (newId !== t.id && !S.tracks.has(newId)) await rekey(t, newId, { blob: keep ? out : null, fileName: t.fileName, size: out.size });
   else if (keep) await db.put('blobs', t.id, out);
   t.hasBlob = keep;
-  if (S.edits[t.id]) { S.edits[t.id].fileSig = fileSig(S.edits[t.id]); await saveKV('edits'); }
+  // Una edición llegada durante la escritura se verá en la app, pero seguirá pendiente de grabar.
+  if (S.edits[t.id]) { S.edits[t.id].fileSig = written; await saveKV('edits'); }
   Object.assign(t, { etag: '', tagsAt: Date.now() });   // el etag nuevo se apunta en la próxima sincronización
   await saveTrack(t);
   emit('library');
@@ -477,14 +521,44 @@ export function mismatch(f, got) {
 export function desiredTags(t) {
   return S.edits[t.id] ? tagFields(S.edits[t.id]) : {};
 }
+
+async function coverToWrite(t, fields) {
+  if (!fields.coverId) return null;
+  const blob = await coverBlob(fields.coverId, t);
+  const cover = await imageBlob(blob) || (blob && await shrinkCover(blob, 600));
+  if (!cover) throw new Error('No se encontró la imagen de la portada pendiente');
+  return cover;
+}
+
+async function coverMismatch(cover, got) {
+  if (!cover) return '';
+  if (got.picture?.length !== cover.size) return 'la portada';
+  const expected = new Uint8Array(await cover.arrayBuffer());
+  return expected.every((b, i) => b === got.picture[i]) ? '' : 'la portada correcta';
+}
+
 /** Qué le falta al archivo de la nube ('' si ya tiene todo). Solo lee la parte de las etiquetas. */
 export async function cloudFileGap(t) {
   const f = desiredTags(t);
   if (!Object.keys(f).length) return '';
+  const expected = fileSig({ f });
+  const markPending = async () => {
+    const e = S.edits[t.id];
+    if (e?.fileSig === expected && fileSig(e) === expected) { delete e.fileSig; await saveKV('edits'); }
+  };
   const read = t.hasBlob && !t.cloudName ? blobReader(await db.get('blobs', t.id)) : remoteReader(t, t.size);
   if (!(await writableKind(read, t.fileName))) { const e = new Error('este archivo no admite escribir etiquetas (p. ej. un FLAC con una etiqueta ID3 delante)'); e.unsupported = true; throw e; }
-  const gap = mismatch(f, (await readFileTags(read, t.size, t.fileName)) || {});
-  return gap || (fileOutdated(t) && 'coverId' in f ? 'la portada' : '');
+  let cover;
+  try { cover = await coverToWrite(t, f); }
+  catch (e) { await markPending(); throw e; }
+  const got = await readFileTags(read, t.size, t.fileName, { cover: !!cover });
+  const gap = mismatch(f, got) || await coverMismatch(cover, got);
+  if (gap) await markPending();
+  else {
+    const e = S.edits[t.id];
+    if (e && e.fileSig !== expected && fileSig(e) === expected) { e.fileSig = expected; await saveKV('edits'); }
+  }
+  return gap;
 }
 
 /** Lo que hay ahora mismo escrito en el archivo de la canción (o null si no se puede saber). */
@@ -503,28 +577,90 @@ export async function taggedBlob(t, blob) {
   const e = S.edits[t.id];
   if (!e || !canWrite(t.fileName) || fileSig(e) === '[]') return blob;
   const f = tagFields(e);
-  const cover = f.coverId ? await db.get('covers', f.coverId).catch(() => null) : null;
+  const cover = f.coverId ? await coverBlob(f.coverId, t).catch(() => null) : null;
   try { return (await writeTags(blob, t.fileName, f, cover)) || blob; } catch { return blob; }
 }
 
-// Portadas elegidas a mano: se guardan en el primer bucket para que las vean los demás dispositivos.
+// Portadas editadas: cada bucket propio con pistas afectadas conserva su imagen.
 const coverName = cid => `_fiora/portadas/${cid}.jpg`;
-setRemoteCover(cid => (configured() ? objectUrl(coverName(cid), buckets()[0].id) : null));
-export async function uploadCover(cid, blob) {
-  if (!owns(buckets()[0])) return false;
-  const r = await fetch(objectUrl(coverName(cid), buckets()[0].id, 'PUT'), { method: 'PUT', body: blob, headers: { 'Content-Type': 'image/jpeg' } });
-  return r.ok;
+const distinctBuckets = list => [...new Map(list.filter(Boolean).map(b => [b.id, b])).values()];
+
+async function imageBlob(blob) {
+  if (!blob?.size) return null;
+  const h = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+  const mime = h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff ? 'image/jpeg'
+    : String.fromCharCode(...h) === '\x89PNG\r\n\x1a\n' ? 'image/png' : '';
+  return mime ? (blob.type === mime ? blob : blob.slice(0, blob.size, mime)) : null;
+}
+
+export async function coverBlob(cid, t = null) {
+  if (!cid) return null;
+  const cached = await db.get('covers', cid);
+  if (!/^u[\w-]+$/.test(cid)) return cached?.size ? cached : null;
+  const local = await imageBlob(cached);
+  if (local) return local;
+  const candidates = distinctBuckets([t?.cloudName && trackBucket(t), uploadTarget(), ...buckets()]);
+  for (const b of candidates) {
+    try {
+      const r = await fetch(objectUrl(coverName(cid), b.id));
+      const blob = r.ok && await imageBlob(await r.blob());
+      if (blob) { db.put('covers', cid, blob).catch(() => {}); return blob; }
+    } catch { /* puede estar en otro bucket, incluidos los de versiones anteriores */ }
+  }
+  return null;
+}
+setRemoteCover(coverBlob);
+
+export async function uploadCover(cid, blob, tracks = []) {
+  const targets = distinctBuckets(tracks.filter(ownsTrack).map(trackBucket));
+  if (!targets.length && uploadTarget()) targets.push(uploadTarget());
+  if (!targets.length) return false;
+  const results = await Promise.allSettled(targets.map(async b => {
+    const r = await fetch(objectUrl(coverName(cid), b.id, 'PUT'), { method: 'PUT', body: blob, headers: { 'Content-Type': blob.type || 'image/jpeg' } });
+    return r.ok;
+  }));
+  return results.every(r => r.status === 'fulfilled' && r.value);
 }
 
 /** Devuelve el archivo de audio de una pista: la copia del dispositivo o, si no hay, lo descarga. */
-export async function fetchBlob(t) {
-  if (t.hasBlob) { const b = await db.get('blobs', t.id); if (b) return b; }
+export async function fetchBlob(t, { remote = false } = {}) {
+  if (t.hasBlob && !(remote && t.cloudName)) { const b = await db.get('blobs', t.id); if (b) return b; }
   if (t.noDownload) throw new Error('El artista no permite descargar esta canción');
   const src = t.cloudName && configured() ? objectUrl(t.cloudName, t.bucketId) : (t.dl || t.url);
   if (!src) throw new Error('Esta canción no está disponible');
-  const r = await fetch(src);
+  const r = await fetch(src, t.cloudName ? { cache: 'no-store' } : undefined);
   if (!r.ok) throw new Error(`Respuesta ${r.status} al descargar`);
   return r.blob();
+}
+
+/** Identificador del archivo, aunque el mismo objeto se haya conectado con dos enlaces distintos. */
+export function duplicateFileKey(t) {
+  if (!t.cloudName) return t.hasBlob ? JSON.stringify(['local', t.id]) : '';
+  const b = trackBucket(t);
+  if (!b) return '';
+  if (isS3(b)) return JSON.stringify(['s3', b.endpoint, b.bucket, t.cloudName]);
+  try {
+    const { base, ns, bucket } = oci.target(b.url);
+    return JSON.stringify(['oracle', base, ns, bucket, t.cloudName]);
+  } catch { return ''; }
+}
+
+/** Lee el contenido actual: para un archivo de nube no vale una copia sin conexión antigua. */
+export async function duplicateFingerprint(t) {
+  let blob, etag = '';
+  if (t.cloudName) {
+    const b = trackBucket(t);
+    if (!b) return null;
+    const r = await fetch(objectUrl(t.cloudName, b.id), { cache: 'no-store' });
+    if (!r.ok) throw new Error(`Respuesta ${r.status} al comprobar el archivo`);
+    etag = r.headers.get('etag') || '';
+    blob = await r.blob();
+  } else if (t.hasBlob) {
+    blob = await db.get('blobs', t.id);
+  }
+  if (!blob?.size) return null;
+  const digest = s3.hex(new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())));
+  return { digest, etag };
 }
 
 /** Descarga una pista de la nube (o de una URL) para escucharla sin conexión. */

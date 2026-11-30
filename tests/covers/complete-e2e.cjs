@@ -127,6 +127,12 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
   check(!!(await page.$('#sheet[open] [data-choice="review"]')) && !!(await page.$('#sheet[open] [data-choice="direct"]')), '   Se puede elegir revisar los títulos o completar sin revisar');
   const logBefore = (await (await fetch(ORACLE + '/__log')).json()).log.length;
   await page.click('#sheet[open] [data-choice="direct"]');
+  await page.waitForFunction(() => document.querySelector('[data-act="ai-all"]')?.textContent.includes('Completando…'));
+  const secondStart = await page.$eval('[data-act="ai-all"]', button => {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return button.disabled && !document.querySelector('#sheet[open]') && document.querySelector('#toasts').innerText.includes('en curso');
+  });
+  check(secondStart, '   La ejecución activa bloquea un segundo inicio');
   check(await until(async () => { const st = await import('./js/store.js'); const mine = [...st.S.tracks.values()].filter(t => ['DESPECHÁ', 'Canción Escondida', 'Track 05'].includes(t.title)); return mine.every(t => t.genres?.length && (t.coverId || t.coverUrl) && !st.fileOutdated(t)); }, null, 90000), '2. Termina con todo completado y guardado en los archivos');
   all = await tracks();
   const by = t => all.find(x => x.title === t) || {};

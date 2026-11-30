@@ -141,7 +141,7 @@ function convertV22(body, flags) {
  * así, leer las etiquetas de un archivo de la nube cuesta unos pocos KB.
  */
 const WANT = new Set(['TIT2', 'TPE1', 'TPE2', 'TALB', 'TYER', 'TDRC', 'TRCK', 'TCON', 'TMOO', 'TXXX']);
-async function id3TextFrames(read) {
+async function id3TextFrames(read, cover) {
   const head = await read(0, 10);
   if (!(head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33)) return { ver: 3, frames: [] };
   if (head[3] === 2) return parseId3(read);   // ID3v2.2: se lee entera y se convierte
@@ -157,10 +157,21 @@ async function id3TextFrames(read) {
     const id = String.fromCharCode(...h.subarray(0, 4));
     if (!/^[A-Z0-9]{4}$/.test(id)) break;
     const len = ver === 4 ? readSyncsafe(h, 4) : readU32(h, 4);
-    if (WANT.has(id)) frames.push({ id, data: await read(o + 10, o + 10 + len), fflags: h[9] });
+    if (o + 10 + len > end) break;
+    if (WANT.has(id) || (cover && id === 'APIC')) frames.push({ id, data: await read(o + 10, o + 10 + len), fflags: h[9] });
     o += 10 + len;
   }
   return { ver, frames };
+}
+
+function id3Picture(data) {
+  const mimeEnd = data.indexOf(0, 1);
+  if (mimeEnd < 0 || data[mimeEnd + 1] !== 3) return null;
+  const step = data[0] === 1 || data[0] === 2 ? 2 : 1;
+  for (let i = mimeEnd + 2; i + step < data.length; i += step) {
+    if (data[i] === 0 && (step === 1 || data[i + 1] === 0)) return data.subarray(i + step);
+  }
+  return null;
 }
 
 async function writeMp3(blob, f, cover) {
@@ -195,19 +206,30 @@ async function writeMp3(blob, f, cover) {
 // ----------------------------------------------------------------------- FLAC
 const VORBIS_KEYS = { title: ['TITLE'], artist: ['ARTIST'], albumArtist: ['ALBUMARTIST', 'ALBUM ARTIST'], album: ['ALBUM'], year: ['DATE', 'YEAR'], track: ['TRACKNUMBER'], genre: ['GENRE'], mood: ['MOOD'] };
 /** Bloques de metadatos de un FLAC y dónde empieza el audio. */
-async function parseFlac(read, untilComments = false) {
+async function parseFlac(read, mode) {
   const blocks = [];
   let o = 4, last = false;
-  while (!last && !(untilComments && blocks.some(b => b.type === 4))) {
+  while (!last) {
     const h = await read(o, o + 4);
     if (h.length < 4) throw new Error('FLAC incompleto');
     last = !!(h[0] & 0x80);
     const type = h[0] & 0x7f, len = (h[1] << 16) | (h[2] << 8) | h[3];
-    // al solo leer, los bloques que no son de comentarios (portada…) se saltan sin descargarlos
-    blocks.push({ type, data: untilComments && type !== 4 ? null : await read(o + 4, o + 4 + len) });
+    // Al consultar etiquetas se descargan solo los comentarios y, si se pidió, la imagen.
+    if (!mode || type === 4 || (mode === 'cover' && type === 6)) blocks.push({ type, data: await read(o + 4, o + 4 + len) });
     o += 4 + len;
+    if (mode === 'text' && type === 4) break;
   }
   return { blocks, audioStart: o };
+}
+
+function flacPicture(data) {
+  if (data.length < 8 || readU32(data, 0) !== 3) return null;
+  const desc = 8 + readU32(data, 4);
+  if (desc + 4 > data.length) return null;
+  const length = desc + 20 + readU32(data, desc);
+  if (length + 4 > data.length) return null;
+  const end = length + 4 + readU32(data, length);
+  return end > length + 4 && end <= data.length ? data.subarray(length + 4, end) : null;
 }
 /** Comentarios Vorbis: proveedor y lista de "CLAVE=valor" (en bytes). */
 function parseVorbis(d) {
@@ -393,16 +415,17 @@ async function shiftFragments(blob, boxes, delta) {
 
 // --------------------------------------------------------------------- lectura
 /**
- * Lee del archivo los campos de texto: {title, artist, albumArtist, album, year, track, genre, mood}
- * (los que existan). `read(desde, hasta)` devuelve trozos del archivo; `size` es su tamaño.
+ * Lee los campos de texto y, si se pide, los bytes de la portada frontal (`picture`).
+ * `read(desde, hasta)` devuelve trozos del archivo; `size` es su tamaño.
  * Sirve tanto para un Blob como para leer por rangos un archivo de la nube.
  */
-export async function readFileTags(read, size, fileName = '') {
+export async function readFileTags(read, size, fileName = '', { cover = false } = {}) {
   const h = await read(0, 12);
   const s = String.fromCharCode(...h);
   const out = {};
   if (s.startsWith('fLaC')) {
-    const { blocks } = await parseFlac(read, true);
+    const { blocks } = await parseFlac(read, cover ? 'cover' : 'text');
+    if (cover) for (const b of blocks) if (b.type === 6) out.picture ||= flacPicture(b.data);
     const vc = blocks.find(b => b.type === 4);
     if (!vc) return out;
     const map = {};
@@ -415,7 +438,7 @@ export async function readFileTags(read, size, fileName = '') {
   }
   if (s.slice(4, 8) === 'ftyp') {
     const ITEMS = { '©nam': 'title', '©ART': 'artist', aART: 'albumArtist', '©alb': 'album', '©day': 'year', '©gen': 'genre' };
-    // Se recorren solo las cabeceras (moov > udta > meta > ilst): ni las pistas ni la portada se descargan.
+    // Se recorren las cabeceras de metadatos (moov > udta > meta > ilst), sin descargar las pistas.
     const heads = async (a, z) => {
       const list = [];
       for (let o = a; o + 8 <= z;) {
@@ -442,12 +465,16 @@ export async function readFileTags(read, size, fileName = '') {
     if (!ilstH) return out;
     const items = [];
     for (const it of await heads(ilstH.start + ilstH.hdr, ilstH.start + ilstH.size)) {
-      if (!ITEMS[it.type] && it.type !== 'trkn' && it.type !== '----') continue;   // covr y demás: no se descargan
+      if (!ITEMS[it.type] && it.type !== 'trkn' && it.type !== '----' && !(cover && it.type === 'covr')) continue;
       const raw = await read(it.start, it.start + it.size);
       items.push(...parseBoxes(raw, 0, raw.length));
     }
     for (const item of items) {
       if (ITEMS[item.type] && item.data?.length > 16) out[ITEMS[item.type]] = td.decode(item.data.subarray(16));
+      if (item.type === 'covr') {
+        const data = parseBoxes(item.data, 0, item.data.length).find(b => b.type === 'data' && b.data?.length > 8);
+        if (data) out.picture ||= data.data.subarray(8);
+      }
       if (item.type === 'trkn' && item.data?.length >= 22) out.track = String((item.data[18] << 8) | item.data[19]);
       if (item.type === '----') {
         const name = item.children?.find(c => c.type === 'name'), data = item.children?.find(c => c.type === 'data');
@@ -457,11 +484,12 @@ export async function readFileTags(read, size, fileName = '') {
     return out;
   }
   if (s.startsWith('ID3')) {
-    const { frames, ver } = await id3TextFrames(read);
+    const { frames, ver } = await id3TextFrames(read, cover);
     const T = { TIT2: 'title', TPE1: 'artist', TPE2: 'albumArtist', TALB: 'album', TYER: 'year', TDRC: 'year', TRCK: 'track', TCON: 'genre', TMOO: 'mood' };
     for (const fr of frames) {
       if (fr.fflags & (ver === 4 ? 0x4f : 0xe0)) continue;   // comprimido, cifrado o agrupado: no se interpreta
       if (T[fr.id]) out[T[fr.id]] = id3TextValue(fr.data);
+      else if (cover && fr.id === 'APIC') out.picture ||= id3Picture(fr.data);
       else if (fr.id === 'TXXX') { const x = id3Txxx_read(fr.data); if (x.desc.toUpperCase() === 'MOOD') out.mood = x.value; }
     }
   }

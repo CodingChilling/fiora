@@ -1,6 +1,6 @@
 // Casos de los catálogos que no deben confirmar una propuesta de IA. Sin acceso a la red.
 import assert from 'node:assert/strict';
-import { titleOf, titleSearchable } from '../../js/covers.js';
+import { titleOf, searchable } from '../../js/covers.js';
 import { clean } from '../../js/titles.js';
 
 const suggestion = { title: 'Luz de Luna', artist: 'Mika', album: 'Noches', trackNo: 7, confirm: true };
@@ -18,7 +18,7 @@ const result = (title, artist, album, number) => {
 
 assert.equal(clean('Mika - 01 - Luz de Luna Audio Oficial.mp3', ['Mika']), 'Luz de Luna');
 assert.equal(clean('Luz de Luna – Remix - Mika', ['Mika']), 'Luz de Luna – Remix');
-assert.equal(titleSearchable('紅蓮華', '椎名林檎'), true);
+assert.equal(searchable('紅蓮華', '椎名林檎'), true);
 assert.equal(await result('Luz de Luna', 'Kamikaze', 'Noches', '7'), null);
 assert.equal(await result('Luz de Luna', 'Mika', 'Luz de Luna - Single', '7'), null);
 assert.equal(await result('Luz de Luna', 'Mika', 'Noches', '3'), null);

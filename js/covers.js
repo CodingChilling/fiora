@@ -51,8 +51,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 /** Pausa creciente: 1, 2, 4, 8 y como mucho 10 minutos. */
 const backoff = fails => Math.min(10, 2 ** Math.max(0, fails - 1)) * 60000;
 
-/** Texto comparable: sin tildes, mayúsculas ni signos (salvo «+» y «#», que distinguen discos como «MOTOMAMI +»). */
-export const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9+#]+/g, ' ').replace(/\s*([+#])/g, ' $1').trim();
+/** Conserva los alfabetos y sus marcas. En texto latino se igualan las tildes y los apóstrofos. */
+export const norm = s => String(s || '').normalize('NFD').toLowerCase().replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
+  .replace(/['‘’ʼ`´]/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{M}\p{N}+#]+/gu, ' ').replace(/\s*([+#])/g, ' $1').trim().normalize('NFC');
 /** Quita añadidos habituales que no forman parte del título del disco: «(Deluxe)», «- Single», «[Remastered]». */
 const core = s => norm(String(s || '').replace(/\s*[([][^)\]]*(deluxe|remaster|edition|edición|version|versión|bonus|expanded)[^)\]]*[)\]]/gi, '').replace(/\s*-\s*(single|ep)$/i, ''));
 /** Clave de un disco para agrupar canciones: «YHLQMDLG (Deluxe)» y «YHLQMDLG» son el mismo. */
@@ -68,12 +69,16 @@ export function sameTitle(a, b) {
   const x = core(a), y = core(b);
   return !!x && x === y;
 }
-/** ¿Aparece el artista buscado entre los del resultado? */
-export function sameArtist(credit, artist) {
+/** Un crédito individual o una lista completa de colaboradores puede identificar al artista. */
+export function sameArtist(credit, artist, artists = []) {
   const want = norm(artist);
   if (!want) return false;
-  const names = (credit || []).flatMap(c => [c.name, c.artist?.name]).map(norm).filter(Boolean);
-  return names.some(n => n === want || n.includes(want) || want.includes(n));
+  const names = artists.filter(a => !unknownArtist(a)).map(norm);
+  const combined = names.length > 1 ? [' ', ' and ', ' y ', ' x ', ' feat ', ' ft ', ' featuring ', ' con ', ' with ', ' + '].map(separator => names.join(separator)) : [];
+  return (credit || []).some(c => [c.name, c.artist?.name].some(n => {
+    const key = norm(n);
+    return key === want || combined.includes(key);
+  }));
 }
 /** Escapa los caracteres especiales de las consultas de MusicBrainz (Lucene). */
 const q = s => `"${String(s).replace(/([+\-!(){}[\]^"~*?:\\/]|&&|\|\|)/g, '\\$1')}"`;
@@ -171,9 +176,9 @@ async function itunesNow(q, key) {
   return results;
 }
 /** Disco (nombre oficial) en el que Apple tiene la canción, para buscar después su portada. */
-async function appleRelease({ artist, title }) {
+async function appleRelease({ artist, artists, title }) {
   const res = await itunes({ term: `${artist} ${lessFeat(title)}`, entity: 'song' });
-  const hits = (res || []).filter(x => (sameTitle(x.trackName, title) || sameTitle(lessFeat(x.trackName), lessFeat(title))) && sameArtist([{ name: x.artistName }], artist) && x.collectionName);
+  const hits = (res || []).filter(x => matchingRecording(x.trackName, title) && sameArtist([{ name: x.artistName }], artist, artists) && x.collectionName);
   hits.sort((a, b) => /-\s*(Single|EP)$/i.test(a.collectionName) - /-\s*(Single|EP)$/i.test(b.collectionName));
   return hits[0] ? releaseName(hits[0].collectionName) : '';
 }
@@ -185,18 +190,18 @@ const once = (key, fn) => { if (!images.has(key)) images.set(key, fn()); return 
  * Grupos de lanzamiento de MusicBrainz que encajan con un álbum (o single) y su artista, del más
  * probable al menos. Solo los que coinciden de verdad en título y artista: nada aproximado.
  */
-export async function candidates({ album, artist, title = '' }) {
+export async function candidates({ album, artist, artists, title = '' }) {
   const out = [];
   const add = (id, name) => { if (id && !out.some(c => c.id === id)) out.push({ id, title: name }); };
   if (album && artist) {
     const d = await mb(`release-group/?query=${encodeURIComponent(`releasegroup:${q(album)} AND artist:${q(artist)}`)}&fmt=json&limit=8`);
-    for (const g of d?.['release-groups'] || []) if ((g.score ?? 100) >= MIN_SCORE && sameTitle(g.title, album) && sameArtist(g['artist-credit'], artist)) add(g.id, g.title);
+    for (const g of d?.['release-groups'] || []) if ((g.score ?? 100) >= MIN_SCORE && sameTitle(g.title, album) && sameArtist(g['artist-credit'], artist, artists)) add(g.id, g.title);
   }
   // Sin álbum fiable: el single o el disco donde aparece la grabación con ese título.
   if (!out.length && title && artist) {
     const d = await mb(`recording/?query=${encodeURIComponent(`recording:${q(title)} AND artist:${q(artist)}`)}&fmt=json&limit=5`);
     for (const rec of d?.recordings || []) {
-      if ((rec.score ?? 100) < MIN_SCORE || !sameTitle(rec.title, title) || !sameArtist(rec['artist-credit'], artist)) continue;
+      if ((rec.score ?? 100) < MIN_SCORE || !matchingRecording(rec.title, title) || !sameArtist(rec['artist-credit'], artist, artists)) continue;
       for (const rel of rec.releases || []) {
         const g = rel['release-group'];
         if (g && (!album || sameTitle(g.title || rel.title, album) || sameTitle(g.title || rel.title, title))) add(g.id, g.title || rel.title);
@@ -292,11 +297,11 @@ function pipedImage(url) {
   });
 }
 /** Portada de YouTube Music para un disco o una canción. undefined: Piped no ha contestado. */
-async function pipedFind({ album, artist, title = '' }) {
+async function pipedFind({ album, artist, artists, title = '' }) {
   if (album) {
     const items = await pipedSearch(`${artist} ${album}`, 'music_albums');
     if (items === undefined) return undefined;
-    for (const x of items.filter(x => sameTitle(x.name || x.title, album) && sameArtist([{ name: ytArtist(x.uploaderName) }], artist)).slice(0, 2)) {
+    for (const x of items.filter(x => sameTitle(x.name || x.title, album) && sameArtist([{ name: ytArtist(x.uploaderName) }], artist, artists)).slice(0, 2)) {
       const blob = await pipedImage(ytArt(x.thumbnail));
       if (blob) return { blob, id: `yt:${x.url || x.name}`, title: x.name || x.title, from: 'youtube' };
     }
@@ -304,7 +309,7 @@ async function pipedFind({ album, artist, title = '' }) {
   if (title) {
     const items = await pipedSearch(`${artist} ${title}`, 'music_songs');
     if (items === undefined) return undefined;
-    for (const x of items.filter(x => sameTitle(x.title, title) && sameArtist([{ name: ytArtist(x.uploaderName) }], artist)).slice(0, 2)) {
+    for (const x of items.filter(x => matchingRecording(x.title, title) && sameArtist([{ name: ytArtist(x.uploaderName) }], artist, artists)).slice(0, 2)) {
       const blob = await pipedImage(ytArt(x.thumbnail));
       if (blob) return { blob, id: `yt:${x.url}`, title: x.title, from: 'youtube' };
     }
@@ -321,7 +326,7 @@ async function pipedFind({ album, artist, title = '' }) {
 export async function find(queries) {
   const seen = new Set(), list = [];
   const push = query => {
-    const key = `${norm(query.album)}|${norm(query.artist)}|${norm(query.title)}`;
+    const key = JSON.stringify([norm(query.album), norm(query.artist), norm(query.title), query.artists?.map(norm)]);
     if (!seen.has(key)) { seen.add(key); list.push(query); }
   };
   for (const query of queries) {
@@ -410,24 +415,24 @@ const releaseName = s => String(s || '').replace(/\s*-\s*(Single|EP)$/i, '').tri
  * título: así se comprueba lo que propone la IA). Prefiere el álbum al single. null si no aparece;
  * undefined si no ha contestado ningún catálogo (se puede reintentar más tarde).
  */
-export async function albumOf({ title, artist, album = '' }) {
+export async function albumOf({ title, artist, artists, album = '' }) {
   if (!searchable(title, artist)) return null;
   const okAlbum = name => !album || sameTitle(releaseName(name), album);
   let answered = false;
   const res = await itunes({ term: `${artist} ${lessFeat(title)}`, entity: 'song' });
   if (res !== undefined) {
     answered = true;
-    const hits = res.filter(x => (sameTitle(x.trackName, title) || sameTitle(lessFeat(x.trackName), lessFeat(title))) && sameArtist([{ name: x.artistName }], artist) && okAlbum(x.collectionName));
+    const hits = res.filter(x => releaseName(x.collectionName) && matchingRecording(x.trackName, title) && sameArtist([{ name: x.artistName }], artist, artists) && okAlbum(x.collectionName));
     hits.sort((a, b) => /-\s*(Single|EP)$/i.test(a.collectionName) - /-\s*(Single|EP)$/i.test(b.collectionName));
     const h = hits[0];
     if (h) return { album: releaseName(h.collectionName), albumArtist: h.collectionArtistName || h.artistName || '', year: +(String(h.releaseDate || '').slice(0, 4)) || 0, trackNo: h.trackNumber || 0, single: /-\s*(Single|EP)$/i.test(h.collectionName), from: 'apple' };
   }
   let d;
-  try { d = await mb(`recording/?query=${encodeURIComponent(`recording:${q(lessFeat(title))} AND artist:${q(artist)}`)}&fmt=json&limit=8`); answered = true; }
+  try { d = await mb(`recording/?query=${encodeURIComponent(`recording:${q(lessFeat(title))} AND artist:${q(artist)}`)}&fmt=json&limit=8`); answered ||= Array.isArray(d?.recordings); }
   catch { /* MusicBrainz no contesta */ }
   const groups = [];
-  for (const rec of d?.recordings || []) {
-    if ((rec.score ?? 100) < MIN_SCORE || !(sameTitle(rec.title, title) || sameTitle(rec.title, lessFeat(title))) || !sameArtist(rec['artist-credit'], artist)) continue;
+  for (const rec of Array.isArray(d?.recordings) ? d.recordings : []) {
+    if ((rec.score ?? 100) < MIN_SCORE || !matchingRecording(rec.title, title) || !sameArtist(rec['artist-credit'], artist, artists)) continue;
     for (const rel of rec.releases || []) {
       const g = rel['release-group'] || {}, name = g.title || rel.title;
       if (!name || !okAlbum(name) || (g['secondary-types'] || []).some(x => /compilation|live|remix|dj-mix|soundtrack/i.test(x))) continue;
@@ -443,25 +448,9 @@ export async function albumOf({ title, artist, album = '' }) {
 
 // --- título oficial ------------------------------------------------------
 const plainQuotes = s => String(s || '').replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"');
-// Conserva los alfabetos no latinos y sus marcas. En texto latino se igualan las tildes y los apóstrofos.
-const catalogKey = s => String(s || '').normalize('NFD').toLowerCase().replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
-  .replace(/['‘’ʼ`´]/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{M}\p{N}+#]+/gu, ' ').replace(/\s*([+#])/g, ' $1').trim().normalize('NFC');
-export const titleKey = s => catalogKey(String(s || '').replace(/\b(?:ft|featuring)\b\.?/gi, 'feat'));
-export const titleArtistUnknown = a => { const key = catalogKey(a); return !key || placeholderArtist.test(key); };
-export const titleSearchable = (t, a) => { const key = titleKey(t); return !!key && !placeholderTitle.test(key) && !titleArtistUnknown(a); };
-export function sameTitleArtist(credit, artist, artists = []) {
-  const want = catalogKey(artist);
-  if (!want) return false;
-  const group = artists.map(catalogKey).filter(Boolean);
-  const matches = name => {
-    const key = catalogKey(name);
-    if (key === want) return true;
-    if (group.length < 2) return false;
-    return [' ', ' and ', ' y ', ' x ', ' feat ', ' ft ', ' featuring ', ' con ', ' with ', ' + '].some(separator => key === group.join(separator));
-  };
-  return (credit || []).some(c => [c.name, c.artist?.name].some(matches));
-}
+export const titleKey = s => norm(String(s || '').replace(/\b(?:ft|featuring)\b\.?/gi, 'feat'));
 const withoutRemaster = s => s.replace(/\s*(?:\((?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?\)|\[(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?\]|\s+[-–—]\s+(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?)$/i, '').trim();
+const matchingRecording = (found, want) => !!respell(lessFeat(found), lessFeat(want), false);
 /** De lo que da un catálogo, la forma que coincide con `want` (mismo texto salvo tildes, mayúsculas y signos). */
 function respell(found, want, confirm) {
   const title = plainQuotes(found);
@@ -480,10 +469,10 @@ function respell(found, want, confirm) {
  * null si no se encontró; undefined si falta la respuesta de un catálogo disponible.
  */
 export async function titleOf({ title, artist, artists = [], album = '', trackNo = 0, confirm = false }) {
-  if (!titleSearchable(title, artist)) return null;
+  if (!searchable(title, artist)) return null;
   const albumKeys = name => {
     const release = releaseName(name);
-    return [catalogKey(release), catalogKey(withoutRemaster(release).replace(/\s*(?:\(deluxe(?: edition)?\)|\[deluxe(?: edition)?\])$/i, ''))];
+    return [norm(release), norm(withoutRemaster(release).replace(/\s*(?:\(deluxe(?: edition)?\)|\[deluxe(?: edition)?\])$/i, ''))];
   };
   const expectedAlbum = albumKeys(album).filter(Boolean);
   const okAlbum = (...names) => !album || names.some(n => albumKeys(n).some(k => expectedAlbum.includes(k)));
@@ -491,7 +480,7 @@ export async function titleOf({ title, artist, artists = [], album = '', trackNo
   const hasTrack = rel => rel.media?.some(m => m.track?.some(t => sameNumber(t.number) || (!t.number && sameNumber(t.position))));
   const res = await itunes({ term: `${artist} ${lessFeat(title)}`, entity: 'song' });
   for (const x of res || []) {
-    if (!sameTitleArtist([{ name: x.artistName }], artist, artists)) continue;
+    if (!sameArtist([{ name: x.artistName }], artist, artists)) continue;
     if (confirm && (!okAlbum(x.collectionName) || (trackNo && !sameNumber(x.trackNumber)))) continue;
     const t = respell(x.trackName, title, confirm);
     if (t) return { title: t, from: 'apple' };
@@ -501,7 +490,7 @@ export async function titleOf({ title, artist, artists = [], album = '', trackNo
   catch { return undefined; }
   if (!Array.isArray(d?.recordings)) { trouble.set('MusicBrainz', 'respuesta no válida o servicio no disponible'); return undefined; }
   for (const rec of d.recordings) {
-    if ((rec.score ?? 100) < MIN_SCORE || !sameTitleArtist(rec['artist-credit'], artist, artists)) continue;
+    if ((rec.score ?? 100) < MIN_SCORE || !sameArtist(rec['artist-credit'], artist, artists)) continue;
     if (confirm && (album || trackNo) && !rec.releases?.some(rel => okAlbum(rel.title, rel['release-group']?.title) && (!trackNo || hasTrack(rel)))) continue;
     const t = respell(rec.title, title, confirm);
     if (t) return { title: t, from: 'musicbrainz' };

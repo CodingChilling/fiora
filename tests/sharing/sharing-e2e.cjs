@@ -168,7 +168,7 @@ const sql = async q => (await fetch(API + '/__sql', { method: 'POST', body: q })
   const rows = await sql("select u.email, p.name from public.fiora_playlists p join auth.users u on u.id = p.user_id where p.name in ('Solo mía', 'De Ana', 'Secreta del dueño') order by 2");
   check(JSON.stringify(rows.rows || rows) === JSON.stringify([{ email: 'ana@example.com', name: 'De Ana' }, { email: 'dueno@example.com', name: 'Solo mía' }]), 'en Supabase cada playlist está solo en la cuenta de su dueño');
   s = await oracle();
-  check(!s.log.some(l => / PUT /.test(l) && !/_fiora\/(datos|grupo)\.json|intruso/.test(l)) && !s.objects.some(([n]) => /datos|playlist/i.test(n)), 'nada de playlists, favoritos ni escuchas se ha escrito en el bucket');
+  check(!s.log.some(l => / PUT /.test(l) && !/_fiora\/(?:datos\.json|grupo\.json|acceso-[a-f0-9-]{36}\.txt)|intruso/.test(l)) && !s.objects.some(([n]) => /datos|playlist|_fiora\/acceso-/.test(n)), 'nada de playlists, favoritos ni escuchas se ha escrito en el bucket y se limpió el archivo de prueba');
 
   // --- límite de enlaces
   const more = await ev(O, async url => { const oci = await import('./js/oci.js'); const r = []; for (const w of ['Bea', 'Carla', 'Dani', 'Eva', 'Fran', 'Gema', 'Hugo', 'Inés', 'Juan', 'Kike']) { try { await oci.createShare(url, w, 30); r.push('ok'); } catch (e) { r.push(e.message); } } return r; }, OWNER_PAR);

@@ -98,6 +98,11 @@ export async function rekey(t, newId, { blob, fileName, size }) {
   if (blob) await db.put('blobs', newId, blob);   // sin blob: la pista solo queda en la nube
   await Promise.all([db.del('blobs', old), db.del('tracks', old)]);
   S.tracks.delete(old);
+  if (S.edits[old]) {
+    S.edits[newId] = S.edits[old];
+    delete S.edits[old];
+    saveKV('edits');
+  }
   Object.assign(t, { id: newId, fileName, size });
   await saveTrack(t);
   for (const p of S.playlists) {
@@ -105,7 +110,6 @@ export async function rekey(t, newId, { blob, fileName, size }) {
   }
   if (S.favs[old]) { S.favs[newId] = { on: S.favs[old].on, at: Date.now() }; S.favs[old] = { on: false, at: Date.now() }; saveKV('favs'); }
   if (S.stats[old]) { S.stats[newId] = S.stats[old]; delete S.stats[old]; saveKV('stats'); }
-  if (S.edits[old]) { S.edits[newId] = { ...S.edits[old] }; delete S.edits[old]; t.editAt = S.edits[newId].at; saveKV('edits'); await db.put('tracks', newId, t); }
 }
 
 /** Borra solo la copia sin conexión de una pista que sigue en la nube. */
@@ -119,8 +123,8 @@ export async function dropBlob(id) {
 }
 
 // --- Canciones repetidas ----------------------------------------------------
-// Dos pistas son la misma canción si tienen el mismo título y los mismos artistas
-// (sin importar mayúsculas, tildes, signos ni el orden de los artistas).
+// El título y los artistas solo sirven para localizar posibles copias, con independencia de
+// mayúsculas, tildes, signos y del orden de los artistas. El borrado comprueba los archivos.
 const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 export function dupKey(t) {
   const artists = artistsOf(t).map(norm).filter(a => a && a !== 'artista desconocido');
@@ -135,8 +139,8 @@ export function rankCopies(list) {
 }
 
 /**
- * Grupos de canciones repetidas: [{key, tracks}] con la copia que se conserva en primer lugar.
- * `keep` permite fijar a mano qué copia se conserva en un grupo ({key: id}).
+ * Grupos que merecen revisar: [{key, tracks}] con la copia preferida en primer lugar.
+ * `keep` permite elegirla a mano ({key: id}).
  */
 export function findDuplicates(keep = {}) {
   const ignore = new Set(S.settings.dupIgnore || []);
@@ -187,7 +191,11 @@ export async function coverUrl(track) {
   if (!cid) return null;
   if (!coverUrls.has(cid)) {
     // Las portadas puestas a mano ("u…") que no estén en este dispositivo se piden a la nube.
-    coverUrls.set(cid, db.get('covers', cid).then(b => (b ? URL.createObjectURL(b) : (cid[0] === 'u' && remoteCover ? remoteCover(cid) : null))).catch(() => null));
+    const load = cid[0] === 'u' && remoteCover ? remoteCover(cid, track) : db.get('covers', cid);
+    coverUrls.set(cid, load.then(b => (b ? URL.createObjectURL(b) : null)).catch(() => null).then(url => {
+      if (!url) coverUrls.delete(cid);   // una descarga fallida se puede reintentar al volver a pintar
+      return url;
+    }));
   }
   return coverUrls.get(cid);
 }

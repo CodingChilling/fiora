@@ -37,7 +37,8 @@ function reset() {
 reset();
 
 let noCors = false;
-const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST,PUT,GET,HEAD,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'authorization,x-date,x-content-sha256,content-type,range', 'Access-Control-Expose-Headers': 'content-range,etag' };
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST,PUT,GET,HEAD,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'authorization,x-date,x-content-sha256,content-type,range,if-match', 'Access-Control-Expose-Headers': 'content-range,etag' };
+const etag = data => `"${crypto.createHash('md5').update(data).digest('hex')}"`;
 const send = (res, status, body, type = 'application/json') => { res.writeHead(status, { ...(res.noCors ? {} : cors), 'Content-Type': type }); res.end(body === undefined ? '' : typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
 const readBody = req => new Promise(ok => { const ch = []; req.on('data', c => ch.push(c)); req.on('end', () => ok(Buffer.concat(ch))); });
 const summary = p => ({ id: p.id, name: p.name, accessType: p.accessType, bucketListingAction: p.listing, objectName: null, timeExpires: new Date(p.expires).toISOString(), timeCreated: new Date(p.created).toISOString() });
@@ -83,6 +84,7 @@ http.createServer(async (req, res) => {
       if (!b) return send(res, 404, { code: 'ObjectNotFound' });
       const r = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
       if (r) { const a = +r[1], z = Math.min(b.length - 1, r[2] ? +r[2] : b.length - 1); res.writeHead(206, { ...cors, 'Content-Range': `bytes ${a}-${z}/${b.length}` }); return res.end(b.subarray(a, z + 1)); }
+      res.setHeader('ETag', etag(b));
       return send(res, 200, b, 'application/octet-stream');
     }
     if (req.method === 'PUT') {
@@ -105,6 +107,7 @@ http.createServer(async (req, res) => {
     if (!a[1] && req.method === 'GET') return send(res, 200, { name: BUCKET, namespace: NS });
     if (a[1] === 'o' && req.method === 'DELETE' && a[2]) {
       const n = decodeURIComponent(a[2]);
+      if (req.headers['if-match'] && (!store.has(n) || req.headers['if-match'] !== etag(store.get(n)))) return send(res, 412, { code: 'PreconditionFailed' });
       if (!store.delete(n)) return send(res, 404, { code: 'ObjectNotFound' });
       return send(res, 204);
     }

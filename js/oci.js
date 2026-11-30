@@ -98,12 +98,12 @@ export function target(parUrl) {
   return { base: region ? `https://objectstorage.${region}.oraclecloud.com` : u.origin, ns: decodeURIComponent(m[1]), bucket: decodeURIComponent(m[2]) };
 }
 
-async function call(method, url, json) {
+async function call(method, url, json, extraHeaders) {
   const cfg = S.settings.oci;
   if (!cfg?.user) throw new Error('No hay clave de API de Oracle');
   const body = json === undefined ? null : JSON.stringify(json);
   const { headers } = await sign(method, url, cfg, await key(), undefined, body);
-  const r = await fetch(url, { method, headers, body, cache: 'no-store' });
+  const r = await fetch(url, { method, headers: { ...headers, ...extraHeaders }, body, cache: 'no-store' });
   let code = '';
   if (!r.ok) { try { code = (await r.json()).code || ''; } catch { /* sin cuerpo */ } }
   return { r, code };
@@ -113,20 +113,40 @@ const explain = (r, code, what) => {
   if (r.status === 404 || r.status === 403) return `Oracle no te deja ${what} (${r.status}${code ? ` ${code}` : ''}): tu usuario no tiene permiso sobre ese bucket o no existe.`;
   return `Oracle respondió ${r.status}${code ? ` ${code}` : ''} al ${what}`;
 };
+function accessError(r, code, what) {
+  return Object.assign(new Error(explain(r, code, what)), { status: r.status });
+}
 
 /** Comprueba la clave leyendo los datos del bucket. */
 export async function check(parUrl) {
   const { base, ns, bucket } = target(parUrl);
   const { r, code } = await call('GET', `${base}/n/${enc(ns)}/b/${enc(bucket)}`);
-  if (!r.ok) throw new Error(explain(r, code, 'leer el bucket'));
+  if (!r.ok) throw accessError(r, code, 'leer el bucket');
+}
+
+/** Verifica la PAR de escritura y la clave de borrado con un nombre reservado y único. */
+export async function checkAccess(parUrl) {
+  await check(parUrl);
+  const name = `_fiora/acceso-${crypto.randomUUID()}.txt`;
+  await deleteObject(parUrl, name);   // comprueba que podemos limpiar el objeto antes de crear nada
+  const url = parUrl + name.split('/').map(enc).join('/');
+  try {
+    const r = await fetch(url, { method: 'PUT', body: 'Fiora comprueba los permisos de este bucket.', cache: 'no-store' });
+    if (!r.ok) throw Object.assign(new Error(`La URL del bucket de Oracle no permitió escribir (${r.status}). Comprueba que su acceso incluya escritura.`), { status: r.status });
+  } catch (e) {
+    // Si se perdió la respuesta después de subir, Oracle aún puede haber recibido el objeto.
+    await deleteObject(parUrl, name).catch(() => {});
+    throw e;
+  }
+  await deleteObject(parUrl, name);
 }
 
 /** Borra un objeto. Si ya no existía, también cuenta como borrado. */
-export async function deleteObject(parUrl, name) {
+export async function deleteObject(parUrl, name, etag = '') {
   const { base, ns, bucket } = target(parUrl);
-  const { r, code } = await call('DELETE', `${base}/n/${enc(ns)}/b/${enc(bucket)}/o/${enc(name)}`);
+  const { r, code } = await call('DELETE', `${base}/n/${enc(ns)}/b/${enc(bucket)}/o/${enc(name)}`, undefined, etag ? { 'If-Match': etag } : undefined);
   if (r.ok || code === 'ObjectNotFound') return;
-  throw new Error(explain(r, code, 'borrar el archivo'));
+  throw accessError(r, code, 'borrar el archivo');
 }
 
 // --- Enlaces de solo lectura para compartir el bucket -------------------------------

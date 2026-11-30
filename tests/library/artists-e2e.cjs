@@ -125,7 +125,7 @@ const FILES = {
   await page.fill('#art-q', 'zzz');
   await page.click('#sheet .art-row [data-act="artist-remove"]');
   await page.waitForSelector('#sheet[open] [data-ok]');
-  check(/Se quita de 1 canción/.test(await page.innerText('#sheet')) && /En 1 otra es el único artista y no se quita/.test(await page.innerText('#sheet')), '5. Quitar «ZZZ»: avisa de que en una canción es el único artista y ahí no se quita');
+  check(/Se quita de 1 canción/.test(await page.innerText('#sheet')) && /único artista de 1 otra canción, donde se conserva/.test(await page.innerText('#sheet')) && /acceso de escritura/.test(await page.innerText('#sheet')), '5. Quitar «ZZZ»: avisa de que se conserva como artista único y qué archivos se pueden escribir');
   await page.click('#sheet [data-ok]');
   check(await until(() => /«ZZZ» quitado de 1 canción/.test(document.querySelector('#toasts').innerText), null, 60000), '   «ZZZ» quitado de 1 canción');
   A = await arts();

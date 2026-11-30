@@ -10,14 +10,14 @@ import crypto from 'node:crypto';
 const PORT = +process.env.PORT || 8771;
 const BUCKET = 'musica';
 const MASTER = { keyId: 'maestra0001', secret: 'SecretoMaestro/0001+abc' };
-let objects, keys, log, cors;
+let objects, keys, log, cors, enforceIfMatch;
 function reset() {
   objects = new Map();
   keys = new Map([
     ['escritura0001', { secret: 'SecretoEscritura/0001', rw: true, name: 'escritura' }],
     ['lectura0001', { secret: 'SecretoLectura/0001', rw: false, name: 'lectura' }],
   ]);
-  log = []; cors = true;
+  log = []; cors = true; enforceIfMatch = true;
 }
 reset();
 const uri = s => encodeURIComponent(s).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
@@ -60,6 +60,7 @@ http.createServer(async (req, res) => {
   if (u.pathname === '/__reset') { reset(); return json(res, 200, { ok: true }); }
   if (u.pathname === '/__log') return json(res, 200, { log, objects: [...objects].map(([n, o]) => [n, o.data.length]), keys: [...keys].map(([id, k]) => ({ id, rw: k.rw, name: k.name })) });
   if (u.pathname === '/__cors') { cors = u.searchParams.get('on') !== '0'; return json(res, 200, { cors }); }
+  if (u.pathname === '/__if-match') { enforceIfMatch = u.searchParams.get('on') !== '0'; return json(res, 200, { enforceIfMatch }); }
   if (u.pathname === '/__key') { const id = 'ro' + crypto.randomBytes(4).toString('hex'); const secret = crypto.randomBytes(12).toString('base64'); keys.set(id, { secret, rw: u.searchParams.get('rw') === '1', name: 'a mano' }); return json(res, 200, { keyId: id, secret }); }
   if (u.pathname.startsWith('/__put/')) {
     const name = decodeURIComponent(u.pathname.slice(7)), data = await body(req);
@@ -120,6 +121,9 @@ http.createServer(async (req, res) => {
     objects.set(name, { data, type: req.headers['content-type'] || 'application/octet-stream', etag: crypto.createHash('md5').update(data).digest('hex'), modified: new Date() });
     res.writeHead(200, { ETag: `"${objects.get(name).etag}"` }); return res.end();
   }
-  if (req.method === 'DELETE') { objects.delete(name); res.writeHead(204); return res.end(); }
+  if (req.method === 'DELETE') {
+    if (enforceIfMatch && req.headers['if-match'] && req.headers['if-match'] !== `"${objects.get(name)?.etag}"`) return xmlErr(res, 412, 'PreconditionFailed');
+    objects.delete(name); res.writeHead(204); return res.end();
+  }
   xmlErr(res, 405, 'MethodNotAllowed');
 }).listen(PORT, () => console.log(`S3 de prueba en :${PORT}`));

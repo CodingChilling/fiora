@@ -108,9 +108,7 @@ export function applyEdit(t) {
 
 /** Guarda una edición de metadatos; se sincroniza con la cuenta y la nube como el resto de datos. */
 export async function setEdit(t, fields) {
-  S.edits[t.id] = { at: Date.now(), f: { ...(S.edits[t.id]?.f || {}), ...fields } };
-  await saveKV('edits');
-  if (S.tracks.has(t.id)) await saveTrack(t); else applyEdit(t);
+  await setEdits([[t, fields]]);
 }
 
 /** Lo mismo que setEdit para muchas canciones a la vez: [[pista, campos], …], guardando una sola vez. */
@@ -119,8 +117,8 @@ export async function setEdits(pairs) {
   const at = Date.now();
   for (const [t, fields] of pairs) {
     const before = S.edits[t.id];
-    const next = { at, f: { ...before?.f, ...fields } };
-    if (before?.fileSig === fileSig(next)) next.fileSig = before.fileSig;
+    const next = { at: Math.max(at, (before?.at || 0) + 1, (t.editAt || 0) + 1), f: { ...before?.f, ...fields } };
+    if (before?.fileSig) next.fileSig = before.fileSig;
     S.edits[t.id] = next;
   }
   await saveKV('edits');
