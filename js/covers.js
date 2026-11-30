@@ -157,11 +157,12 @@ function appleFailed(why, retryS = 0) { apple.fails++; apple.pause = Date.now() 
  * Turno en la cola de Apple: una consulta cada APPLE_GAP ms como mucho, para todas las búsquedas a la
  * vez. Si el turno queda demasiado lejos (o Apple descansa), false: se sigue con los demás catálogos.
  */
-async function appleSlot() {
+async function appleSlot({ wait = false } = {}) {
   const now = Date.now();
   if (now < apple.pause) return false;
   const at = Math.max(now, apple.next);
-  if (at - now > APPLE_MAX_WAIT) return false;
+  // Con `wait` (corrección de títulos, que ya cuenta con tardar) se espera el turno aunque sea largo.
+  if (!wait && at - now > APPLE_MAX_WAIT) return false;
   apple.next = at + APPLE_GAP;
   if (at > now) await sleep(at - now);
   return Date.now() >= apple.pause;
@@ -174,21 +175,29 @@ const appleAsking = new Map();   // consultas iguales en curso: se comparten
  * proxy no contesta): entonces se sigue con MusicBrainz. Lo que contesta se guarda 30 días en el
  * dispositivo, y las consultas iguales se hacen una sola vez.
  */
-function itunes({ term, entity }) {
+function itunes({ term, entity, wait = false }) {
   const q = { term: String(term || '').normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 120), entity, country: country(), limit: '15' };
   if (!q.term || (entity !== 'song' && entity !== 'album') || !account.user()) return Promise.resolve(undefined);
-  const key = `itunes:${entity}|${q.country}|${q.term.toLowerCase()}`;
+  return appleAsk(q, `itunes:${entity}|${q.country}|${q.term.toLowerCase()}`, wait);
+}
+/** Canciones de un disco de Apple (una sola consulta para todo el disco), a través de la función. */
+function appleLookup(id, wait = false) {
+  if (!Number.isInteger(id) || id <= 0 || !account.user()) return Promise.resolve(undefined);
+  const q = { src: 'lookup', id: String(id), country: country() };
+  return appleAsk(q, `itunes:lookup|${q.country}|${id}`, wait);
+}
+function appleAsk(q, key, wait) {
   if (!appleAsking.has(key)) {
-    const job = itunesNow(q, key);
+    const job = itunesNow(q, key, wait);
     appleAsking.set(key, job);
     job.finally(() => appleAsking.delete(key));
   }
   return appleAsking.get(key);
 }
-async function itunesNow(q, key) {
+async function itunesNow(q, key, wait = false) {
   const saved = await db.get('kv', key).catch(() => null);
   if (saved && Date.now() - saved.at < APPLE_TTL && Array.isArray(saved.results)) return saved.results;
-  if (apple.off || !(await appleSlot())) return undefined;
+  if (apple.off || !(await appleSlot({ wait }))) return undefined;
   const ac = new AbortController(), timer = setTimeout(() => ac.abort(), WAIT);
   let r;
   try { r = await account.authFetch(`${ITUNES_FN}?${new URLSearchParams(q)}`, { signal: ac.signal }); }
@@ -205,7 +214,7 @@ async function itunesNow(q, key) {
   if (!Array.isArray(body?.results)) { appleFailed('respuesta no válida'); return undefined; }
   // Solo los campos que se usan, y como texto o número: lo que llega no se ejecuta ni se pinta como HTML.
   const str = v => (typeof v === 'string' ? v.slice(0, 300) : undefined), num = v => (Number.isInteger(v) ? v : undefined);
-  const results = body.results.slice(0, 15).filter(x => x && typeof x === 'object').map(x => ({
+  const results = body.results.slice(0, q.src === 'lookup' ? 201 : 15).filter(x => x && typeof x === 'object').map(x => ({
     trackName: str(x.trackName), artistName: str(x.artistName), collectionName: str(x.collectionName), collectionArtistName: str(x.collectionArtistName),
     releaseDate: str(x.releaseDate), trackNumber: num(x.trackNumber), trackCount: num(x.trackCount), collectionId: num(x.collectionId),
     artworkUrl100: APPLE_ART.test(x.artworkUrl100 || '') ? x.artworkUrl100 : undefined,
@@ -561,7 +570,7 @@ function respell(found, want, confirm) {
  *   conocen, en ese álbum y con ese número de pista. Si no, no se acepta.
  * null si no se encontró; undefined si falta la respuesta de un catálogo disponible.
  */
-export async function titleOf({ title, artist, artists = [], album = '', trackNo = 0, confirm = false }) {
+export async function titleOf({ title, artist, artists = [], album = '', trackNo = 0, confirm = false, wait = false }) {
   if (!searchable(title, artist)) return null;
   const albumKeys = name => {
     const release = releaseName(name);
@@ -571,7 +580,7 @@ export async function titleOf({ title, artist, artists = [], album = '', trackNo
   const okAlbum = (...names) => !album || names.some(n => albumKeys(n).some(k => expectedAlbum.includes(k)));
   const sameNumber = no => Number(no) === Number(trackNo);
   const hasTrack = rel => rel.media?.some(m => m.track?.some(t => sameNumber(t.number) || (!t.number && sameNumber(t.position))));
-  const res = await itunes({ term: `${artist} ${lessFeat(title)}`, entity: 'song' });
+  const res = await itunes({ term: `${artist} ${lessFeat(title)}`, entity: 'song', wait });
   for (const x of res || []) {
     if (!sameArtist([{ name: x.artistName }], artist, artists)) continue;
     if (confirm && (!okAlbum(x.collectionName) || (trackNo && !sameNumber(x.trackNumber)))) continue;
@@ -589,6 +598,27 @@ export async function titleOf({ title, artist, artists = [], album = '', trackNo
     if (t) return { title: t, from: 'musicbrainz' };
   }
   return res === undefined && account.user() && !apple.off ? undefined : null;
+}
+
+/**
+ * Títulos oficiales de un disco en Apple, con dos consultas para todo el disco (buscar el disco y pedir
+ * su lista de canciones) en lugar de una por canción. Devuelve {album, titles: [nombre oficial]} si
+ * Apple tiene ese disco de ese artista, null si no lo tiene, o undefined si no se ha podido consultar.
+ */
+export async function albumTitles({ album, artist, artists = [], wait = false }) {
+  if (!album || unknownArtist(artist)) return null;
+  const res = await itunes({ term: `${artist} ${releaseName(album)}`, entity: 'album', wait });
+  if (res === undefined) return undefined;
+  const hit = res.find(x => x.collectionId && (sameTitle(x.collectionName, album) || sameTitle(releaseName(x.collectionName), releaseName(album))) && sameArtist([{ name: x.artistName }], artist, artists));
+  if (!hit) return null;
+  const songs = await appleLookup(hit.collectionId, wait);
+  if (songs === undefined) return undefined;
+  return { album: hit.collectionName, titles: songs.filter(x => x.trackName && x.collectionId === hit.collectionId).map(x => x.trackName) };
+}
+/** De los títulos oficiales, el que es la misma canción que `title` (solo cambian tildes, mayúsculas y signos). */
+export function officialSpelling(titles, title) {
+  for (const found of titles || []) { const t = respell(found, title, false); if (t) return t; }
+  return '';
 }
 
 // --- Diagnóstico («Comprobar catálogos», modo desarrollador) ------------------

@@ -32,6 +32,16 @@ const appleFetch = async (url, init) => {
   if (mode === 'jsonp') return res(`cb(${JSON.stringify({ results: CATALOG })})`);
   if (mode === 'huge') return res(JSON.stringify({ results: [], pad: 'x'.repeat(700 * 1024) }));
   if (mode === 'notjson') return res('{ "results": [ ');
+  // Lista de canciones de un disco (id 1: MOTOMAMI +, con una entrada que no es canción y otra con campos de más).
+  if (u.pathname === '/lookup') {
+    const songs = u.searchParams.get('id') === '1' ? [
+      { wrapperType: 'collection', collectionId: 1, collectionName: 'MOTOMAMI +', artistName: 'ROSALÍA', trackCount: 3, collectionViewUrl: 'https://music.apple.com/x' },
+      { wrapperType: 'track', kind: 'song', trackId: 21, collectionId: 1, trackName: 'SAOKO', artistName: 'ROSALÍA', collectionName: 'MOTOMAMI +', trackNumber: 1, previewUrl: 'https://x' },
+      { wrapperType: 'track', kind: 'song', trackId: 22, collectionId: 1, trackName: 'CANDY', artistName: 'ROSALÍA', collectionName: 'MOTOMAMI +', trackNumber: 2 },
+      { wrapperType: 'track', kind: 'music-video', trackId: 23, trackName: 'DESPECHÁ (vídeo)', artistName: 'ROSALÍA' },
+    ] : [];
+    return res(JSON.stringify({ resultCount: songs.length, results: songs }));
+  }
   return res(JSON.stringify({ resultCount: CATALOG.length, results: /despech/i.test(u.searchParams.get('term') || '') ? CATALOG : [] }));
 };
 // MusicBrainz simulado: conoce «Canción Escondida» de Grupo Raro (con campos de más, que se quitan).

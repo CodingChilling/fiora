@@ -88,3 +88,13 @@ Resultado: 9 comprobaciones correctas. `albums-e2e.cjs` comprueba además que, c
 - Que al volver a buscar solo se piden las que faltaban.
 
 Resultado: 9 comprobaciones correctas.
+
+## Títulos por discos y sin perder lo revisado al recargar
+
+`titles-reload-e2e.cjs` usa 10 canciones de un disco y 6 sueltas, con Apple simulado a través de la función. Comprueba:
+
+- El disco cuesta 2 consultas a Apple, no 10.
+- **Aplicar directamente** y recargar a mitad: las del disco siguen corregidas y revisadas, y al volver solo quedan las que faltaban.
+- **Revisar antes** y recargar: las propuestas siguen guardadas, «Revisar N propuestas pendientes» las retoma, y se aplican las elegidas y se descarta el resto.
+
+Resultado: 13 comprobaciones correctas.

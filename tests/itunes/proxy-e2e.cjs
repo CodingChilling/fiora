@@ -104,6 +104,22 @@ const sql = q => fetch(`${API}/__sql`, { method: 'POST', body: q }).then(r => r.
   const nk = await r.json();
   check(r.status === 500 && nk.code === 'key' && /FIORA_PUBLIC_KEY/.test(nk.error), `   Sin ninguna clave válida, lo dice claramente («${nk.error}»)`);
 
+  // --- 6e. Lista de canciones de un disco (?src=lookup): una consulta para todo el disco
+  await fetch(`${PROXY}/__reset`);
+  r = await ask({ src: 'lookup', id: '1', country: 'es' }, { token: A });
+  const lk = (await r.json()).results || [];
+  L = await log();
+  const lkCall = L.log.find(x => x.path === '/lookup') || {};
+  check(r.status === 200 && lk.length === 3 && lk[0].wrapperType === 'collection' && lk.filter(x => x.wrapperType === 'track').map(x => x.trackName).join() === 'SAOKO,CANDY', `6e. Lista de canciones de un disco: el disco y sus canciones (${lk.map(x => x.trackName || x.collectionName).join(', ')})`);
+  check(!lk.some(x => 'previewUrl' in x || 'collectionViewUrl' in x), '   Saneada: sin enlaces ni vistas previas, y fuera lo que no es una canción');
+  check(lkCall.host === 'itunes.apple.com' && JSON.stringify(Object.keys(lkCall.params).sort()) === '["country","entity","id","limit"]' && lkCall.params.entity === 'song' && lkCall.params.limit === '200' && lkCall.redirect === 'error', `   A Apple: /lookup con id, entity=song, country y limit=200, sin redirecciones (${JSON.stringify(lkCall.params)})`);
+  r = await ask({ src: 'lookup', id: '1', country: 'es' }, { token: A });
+  check(r.status === 200 && (await log()).log.filter(x => x.path === '/lookup').length === 1, '   La segunda vez sale de la caché');
+  const lkBad = [];
+  for (const p of [{ src: 'lookup', id: 'abc' }, { src: 'lookup', id: '0' }, { src: 'lookup', id: '1234567890123' }, { src: 'lookup', id: '1', entity: 'album' }, { src: 'lookup', id: '1', term: 'x' }, { src: 'lookup' }, 'src=lookup&id=1&id=2', { src: 'lookup', id: '1', country: 'esp' }]) lkBad.push((await ask(p, { token: A })).status);
+  check(lkBad.every(x => x === 400) && (await log()).log.filter(x => x.path === '/lookup').length === 1, `   id no numérico, cero, demasiado largo, repetido, o parámetros de más: 400 sin salir a Apple (${lkBad.join(', ')})`);
+  check((await ask({ src: 'lookup', id: '1' })).status === 401, '   Sin sesión: 401');
+
   // --- 6d. Carátulas de Apple a través de la función (?src=art)
   await fetch(`${PROXY}/__reset`);
   const ART_URL = 'https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ab/cd/x.jpg/100x100bb.jpg';

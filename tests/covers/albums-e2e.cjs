@@ -185,7 +185,7 @@ const AI_KNOWS = { 'luz de luna': { album: 'Noches', artist: 'Lunares', year: 20
   const noAiMenu = await page.$$eval('#sheet .menu button span', l => l.map(x => x.textContent));
   check(noAiMenu.includes('Buscar álbum') && noAiMenu.includes('Buscar portada'), '8. El menú individual ofrece buscar álbum y portada sin IA');
   await page.keyboard.press('Escape');
-  await page.goto(APP + '#/ajustes/desarrollador');
+  await page.goto(APP + '#/ajustes/desarrollador'); await page.waitForSelector('[data-act="ai-covers"]', { timeout: 10000 }).catch(() => {});
   check(!!(await page.$('[data-act="ai-covers"]')) && !(await page.$('[data-act="ai-all"]')), '   El panel ofrece las búsquedas sin un proveedor de IA');
   await page.click('[data-act="ai-albums"]');
   await page.click('#sheet[open] button:has-text("Buscar álbumes")');

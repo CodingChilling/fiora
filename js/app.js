@@ -907,6 +907,7 @@ async function viewSettings(sec) {
   const coverless = tracks.filter(needsCover).length;
   const albumless = tracks.filter(albumPending).length, albumTried = tracks.filter(t => needsAlbum(t) && t.albumTried).length;
   const unchecked = tracks.filter(titlePending).length;
+  const proposals = tracks.filter(hasTitleProposal).length;
   const artistTypos = dev ? AR.typos(AR.index(tracks)).length : 0;
   const pendingFiles = dev ? tracks.filter(fileOutdated) : [];
   const writable = pendingFiles.filter(cloud.canWriteFile);
@@ -1070,6 +1071,7 @@ async function viewSettings(sec) {
       <section class="panel"><h2>Títulos de las canciones</h2>
         <p>Quita añadidos del nombre del archivo y contrasta la ortografía con catálogos musicales. Puedes revisar los cambios antes de aplicarlos.</p>
         <div class="actions"><button class="btn" data-act="ai-titles" ${unchecked ? '' : 'disabled'}>${icon('edit')}${unchecked ? `Corregir títulos de ${plural(unchecked, 'canción', 'canciones')} sin revisar` : 'Todos los títulos están revisados'}</button>
+          ${proposals ? `<button class="btn primary" data-act="titles-proposals">${icon('edit')}Revisar ${plural(proposals, 'propuesta pendiente', 'propuestas pendientes')}</button>` : ''}
           ${tracks.some(t => !t.radio && t.titleChecked) ? '<button class="btn" data-act="ai-titles" data-reviewed>Volver a revisar los títulos</button>' : ''}</div></section>` : ''}`;
   const sects = SET_SECS.map(([id, ic, title, hue]) => ({ id, ic, title, hue, sum: {
     cuenta: u ? `Sesión iniciada · ${esc(u.email)}` : account.available() ? 'Sin sesión: tus datos están solo en este dispositivo' : 'Sin cuentas configuradas',
@@ -1517,7 +1519,9 @@ const needsTags = t => {
 const needsCover = t => !t.coverId && !t.coverUrl;
 const needsAlbum = t => !t.album && !t.radio;
 // Títulos que todavía no se han revisado (cada canción se revisa una vez; desde el menú ⋯, cuando se quiera).
-const titlePending = t => !t.radio && !t.titleChecked;
+const titlePending = t => !t.radio && !t.titleChecked && !hasTitleProposal(t);
+/** ¿Tiene una propuesta de título guardada y todavía válida (sus datos no han cambiado)? */
+const hasTitleProposal = t => !!t.titleProposal?.title && !t.titleChecked && t.titleProposal.key === titleReviewKey(t);
 // Las que ya se buscaron sin éxito no se vuelven a enviar en bloque (sí desde el menú ⋯ de la canción).
 const albumPending = t => needsAlbum(t) && !t.albumTried;
 const quoteList = list => (list || []).map(a => (String(a).includes(',') ? `"${a}"` : a)).join(', ');
@@ -1666,7 +1670,7 @@ function editTrack(t) {
       year: +form.year.value || 0, trackNo: +form.trackNo.value || 0,
       genres: (addGenre(form.genreAdd.value), genres), moods: MOODS.filter(m => moods.has(m)),
     };
-    if (titleReviewKey({ ...t, ...fields }) !== titleReviewKey(t)) fields.titleChecked = false;
+    if (titleReviewKey({ ...t, ...fields }) !== titleReviewKey(t)) { fields.titleChecked = false; fields.titleProposal = null; }
     const siblings = coverFile && t.album && form.wholeAlbum?.checked ? allTracks().filter(o => o.id !== t.id && o.album && lib.albumKey(o) === lib.albumKey(t)) : [];
     let small = null;
     if (coverFile) {
@@ -1795,6 +1799,14 @@ async function findTitles(tracks, options) {
   finally { checkingTitles = false; }
 }
 
+/**
+ * Revisa los títulos por tandas y guarda cada tanda en cuanto está resuelta: si se recarga la app a
+ * mitad, lo revisado se queda revisado (y lo corregido, corregido). Para no hacer una consulta por
+ * canción, las que tienen álbum se resuelven por discos: dos consultas a Apple por disco (el disco y su
+ * lista de canciones). Las demás, una a una (Apple y MusicBrainz), y lo que quede, con la IA.
+ * Con `review`, los cambios no se aplican: se guardan como propuestas en cada canción y al final se
+ * revisan todas las pendientes (también las de pasadas anteriores que se interrumpieron).
+ */
 async function checkTitles(tracks, note, { write = true, review = false } = {}) {
   let opts = null, aiProblem = '', stopped = '', unconfirmed = 0;
   const originals = new Map(tracks.map(t => [t.id, titleReviewKey(t)]));
@@ -1803,40 +1815,93 @@ async function checkTitles(tracks, note, { write = true, review = false } = {}) 
   const artistOf = t => artistsOf(t).find(a => !covers.unknownArtist(a)) || '';
   const cleaned = new Map(tracks.map(t => [t.id, titles.clean(t.title, artistsOf(t))]));
   const official = new Map(), unanswered = new Set(), aiUnanswered = new Set();
+  const tally = { checked: 0, proposed: 0, stale: 0, applied: [] };
   const pool = async (items, fn, n = 4) => {
     let i = 0;
     await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
       while (i < items.length && !stopped) { const it = items[i++]; try { await fn(it); } catch (e) { stopped ||= e.message; } }
     }));
   };
+  /** El cambio que se propone para una canción, o null si su título ya está bien. */
+  const changeFor = t => {
+    const o = official.get(t.id), c = cleaned.get(t.id);
+    const title = o ? o.title : titles.fixCase(c);
+    if (!title || title === t.title) return null;
+    const why = o ? [`${o.ai ? 'IA + ' : ''}${TITLE_FROM[o.from]}`] : [c !== t.title && TITLE_FROM.clean, title !== c && TITLE_FROM.case].filter(Boolean);
+    return { title, why: why.join(' · '), ai: !!o?.ai };
+  };
+  /**
+   * Guarda una tanda ya resuelta: las que están bien se marcan como revisadas; las que cambian se
+   * corrigen (aplicar directamente) o se guardan como propuesta (revisar antes). Las que no tuvieron
+   * respuesta no se marcan, para reintentarlas otra vez.
+   */
+  const settle = async batch => {
+    const pairs = [];
+    for (const snap of batch) {
+      const t = S.tracks.get(snap.id);
+      if (!t || titleReviewKey(t) !== originals.get(t.id)) { tally.stale++; continue; }
+      if (unanswered.has(t.id) || aiUnanswered.has(t.id)) continue;
+      const change = changeFor(snap);
+      if (!change) { pairs.push([t, { titleChecked: true, titleProposal: null }]); tally.checked++; }
+      else if (review) { pairs.push([t, { titleProposal: { ...change, key: titleReviewKey(t) }, titleChecked: false }]); tally.proposed++; }   // (si ya estaba revisada, vuelve a quedar pendiente de revisar)
+      else { pairs.push([t, { title: change.title, titleChecked: true, titleProposal: null }]); tally.applied.push({ t, ...change }); }
+    }
+    if (pairs.length) await setEdits(pairs);
+  };
 
-  // 1-2. El título limpio en los catálogos (las canciones iguales, una sola consulta).
-  const jobs = new Map(), leftovers = [];
+  // 1. Por discos: las que tienen álbum y artista, dos consultas a Apple por disco.
+  const discs = new Map(), single = [], leftovers = [];
   for (const t of tracks) {
+    const title = cleaned.get(t.id), artist = artistOf(t);
+    if (!covers.searchable(title, artist)) { leftovers.push(t); continue; }
+    if (!t.album) { single.push(t); continue; }
+    const key = covers.discKey(t.album, artist);
+    if (!discs.has(key)) discs.set(key, { album: t.album, artist, artists: artistsOf(t), songs: [] });
+    discs.get(key).songs.push(t);
+  }
+  let done = 0;
+  const discList = [...discs.values()];
+  await pool(discList, async d => {
+    const res = await covers.albumTitles({ album: d.album, artist: d.artist, artists: d.artists, wait: true });
+    const solved = [];
+    for (const t of d.songs) {
+      const found = res ? covers.officialSpelling(res.titles, cleaned.get(t.id)) : '';
+      if (found) { official.set(t.id, { title: found, from: 'apple' }); solved.push(t); }
+      else single.push(t);                  // no está en el disco de Apple (o no contestó): una a una
+    }
+    await settle(solved);
+    done++; note.set(`Revisando por discos: ${done} de ${discList.length}…`);
+  }, 2);
+
+  // 2. Una a una (Apple y MusicBrainz); las canciones iguales, una sola consulta.
+  const jobs = new Map();
+  for (const t of single) {
     const title = cleaned.get(t.id);
-    if (!covers.searchable(title, artistOf(t))) { leftovers.push(t); continue; }
     const key = JSON.stringify([covers.titleKey(title), artistsOf(t)]);
     if (!jobs.has(key)) jobs.set(key, { title, artist: artistOf(t), artists: artistsOf(t), songs: [] });
     jobs.get(key).songs.push(t);
   }
-  let done = 0;
   const list = [...jobs.values()];
+  const willAi = aiIsReady();
+  done = 0;
   await pool(list, async j => {
-    j.res = await covers.titleOf(j);
-    done++; note.set(`Buscando el título oficial (${tracks.length} canciones): ${done} de ${list.length}…`);
-  });
-  for (const j of list) {
+    j.res = await covers.titleOf({ title: j.title, artist: j.artist, artists: j.artists, wait: true });
+    const final = [];
     for (const t of j.songs) {
-      if (j.res) official.set(t.id, j.res);
-      else { if (j.res === undefined) unanswered.add(t.id); leftovers.push(t); }
+      if (j.res) { official.set(t.id, j.res); final.push(t); }
+      else if (j.res === undefined) { unanswered.add(t.id); final.push(t); }
+      else if (willAi) leftovers.push(t);   // la IA lo intentará
+      else final.push(t);                   // sin IA: se queda con la limpieza y las mayúsculas
     }
-  }
+    await settle(final);
+    done++; note.set(`Buscando el título oficial: ${done} de ${list.length}…`);
+  });
 
-  // 3. La IA para las que faltan; lo que diga se comprueba en los catálogos.
-  if (leftovers.length && !stopped && aiIsReady()) {
+  // 3. La IA para las que faltan; lo que diga se comprueba en los catálogos. Cada lote se guarda al acabar.
+  if (leftovers.length && !stopped && willAi) {
     try { opts = await aiOptions(); }
     catch (e) { aiProblem = e.message; for (const t of leftovers) aiUnanswered.add(t.id); }
-  }
+  } else if (leftovers.length && !willAi) await settle(leftovers);
   if (opts) for (let i = 0; i < leftovers.length && !stopped; i += ai.BATCH) {
     const chunk = leftovers.slice(i, i + ai.BATCH);
     const label = `Identificando con IA: ${i + 1}–${i + chunk.length} de ${leftovers.length}…`, t0 = Date.now();
@@ -1853,7 +1918,7 @@ async function checkTitles(tracks, note, { write = true, review = false } = {}) 
       // Si el archivo dice otro artista, es otra canción: no se acepta.
       const artists = mine ? artistsOf(x.t) : [];
       if (mine && x.id.artist && !covers.sameArtist([{ name: x.id.artist }], mine, artists)) { x.res = null; return; }
-      x.res = await covers.titleOf({ title: x.id.title, artist, artists, album: x.t.album || '', trackNo: x.t.trackNo || 0, confirm: true });
+      x.res = await covers.titleOf({ title: x.id.title, artist, artists, album: x.t.album || '', trackNo: x.t.trackNo || 0, confirm: true, wait: true });
       done++; note.set(`Comprobando lo que propone la IA: ${done} de ${checks.length}…`);
     });
     for (const x of checks) {
@@ -1861,58 +1926,64 @@ async function checkTitles(tracks, note, { write = true, review = false } = {}) 
       if (x.res) { official.set(x.t.id, { ...x.res, ai: true }); unanswered.delete(x.t.id); }
       else { unconfirmed++; if (x.res === undefined) unanswered.add(x.t.id); }
     }
+    await settle(chunk);
   }
 
-  // 4. Lo que queda: el título limpio, con las mayúsculas arregladas si hace falta.
-  const changes = [];
-  for (const t of tracks) {
-    const o = official.get(t.id), c = cleaned.get(t.id);
-    const title = o ? o.title : titles.fixCase(c);
-    if (!title || title === t.title) continue;
-    const why = o ? [`${o.ai ? 'IA + ' : ''}${TITLE_FROM[o.from]}`] : [c !== t.title && TITLE_FROM.clean, title !== c && TITLE_FROM.case].filter(Boolean);
-    changes.push({ t, title, why: why.join(' · '), ai: o?.ai });
-  }
-  let accepted = changes;
-  if (review && changes.length) {
+  // 4. Revisar antes: todas las propuestas pendientes (las de ahora y las que quedaron de otras veces).
+  let reviewed = { applied: [], discarded: 0, cancelled: false };
+  if (review && everyTrack().some(hasTitleProposal)) {
     note.set('Revisa los cambios propuestos');
-    accepted = await reviewTitles(changes);
-    if (!accepted) { note.done('Revisión cancelada'); return []; }
+    reviewed = await reviewPendingTitles();
   }
 
-  // Las revisadas se marcan para no volver a enviarlas en bloque (salvo si los catálogos no contestaron).
-  const take = new Map(accepted.map(x => [x.t.id, x]));
-  const pairs = [], applied = [];
-  let stale = 0;
-  for (const snapshot of tracks) {
-    const t = S.tracks.get(snapshot.id);
-    if (!t || titleReviewKey(t) !== originals.get(t.id)) { stale++; continue; }
-    const f = {};
-    const change = take.get(t.id);
-    if (change) { f.title = change.title; applied.push(change); }
-    const checked = !stopped && !unanswered.has(t.id) && !aiUnanswered.has(t.id);
-    if (checked !== !!t.titleChecked) f.titleChecked = checked;
-    if (Object.keys(f).length) pairs.push([t, f]);
-  }
-  await setEdits(pairs);
+  const applied = [...tally.applied, ...reviewed.applied];
   const changed = applied.map(x => S.tracks.get(x.t.id)).filter(Boolean);
   const viaAi = applied.filter(x => x.ai).length;
   emit('library');
   if (P.current && changed.some(t => t.id === P.current.id)) { renderMini(); renderNow(); }
   const count = k => applied.filter(x => x.why.includes(TITLE_FROM[k])).length;
-  const incomplete = stopped || stale || unanswered.size || aiUnanswered.size || unconfirmed;
-  const msg = [changes.length || incomplete ? `${plural(changed.length, 'título corregido', 'títulos corregidos')}${viaAi ? ` (${viaAi} con ayuda de la IA)` : ''}` : (tracks.length === 1 ? 'El título ya estaba bien' : 'Todos los títulos estaban bien'),
+  const left = everyTrack().filter(hasTitleProposal).length;
+  const allFine = !changed.length && !reviewed.discarded && !left && tally.checked === tracks.length;
+  const msg = [allFine ? (tracks.length === 1 ? 'El título ya estaba bien' : 'Todos los títulos estaban bien') : `${plural(changed.length, 'título corregido', 'títulos corregidos')}${viaAi ? ` (${viaAi} con ayuda de la IA)` : ''}`,
     changed.length && [count('apple') && `Apple (${count('apple')})`, count('musicbrainz') && `MusicBrainz (${count('musicbrainz')})`, count('clean') && `limpieza (${count('clean')})`, count('case') && `mayúsculas (${count('case')})`].filter(Boolean).join(', '),
-    changes.length > accepted.length && `${changes.length - accepted.length} descartados`,
+    !allFine && tally.checked && `${plural(tally.checked, 'ya estaba bien', 'ya estaban bien')}`,
+    reviewed.discarded && `${reviewed.discarded} descartados`,
+    left && `${plural(left, 'propuesta pendiente', 'propuestas pendientes')} de revisar (se guardan para más tarde)`,
     unconfirmed && `${plural(unconfirmed, 'propuesta', 'propuestas')} de la IA sin confirmar en los catálogos (no se han puesto)`,
     unanswered.size && `${unanswered.size} sin respuesta de los catálogos: vuelve a intentarlo más tarde`,
     aiUnanswered.size && `${aiUnanswered.size} sin respuesta de la IA: ${aiProblem}`,
-    stale && `${stale} omitidos porque sus datos cambiaron durante la revisión`,
+    tally.stale && `${tally.stale} omitidos porque sus datos cambiaron durante la revisión`,
     covers.troubles().length && `no respondieron bien: ${covers.troubles().join(', ')}`,
     stopped && `se detuvo: ${stopped}`].filter(Boolean).join(' · ');
   note.done(msg, 9000);
   const files = changed.map(x => S.tracks.get(x.id) || x).filter(x => fileOutdated(x) && cloud.canWriteFile(x));
   if (files.length && write) await writeFiles(files, { showTitle: true });
   return changed;
+}
+
+/**
+ * Revisión de las propuestas de título guardadas. Las marcadas se aplican y todas las revisadas quedan
+ * como revisadas; si se cancela, las propuestas se guardan para más tarde.
+ */
+async function reviewPendingTitles() {
+  const pending = everyTrack().filter(hasTitleProposal);
+  // Las propuestas que ya no valen (los datos cambiaron) se quitan.
+  const stale = everyTrack().filter(t => t.titleProposal && !hasTitleProposal(t));
+  if (stale.length) await setEdits(stale.map(t => [t, { titleProposal: null }]));
+  if (!pending.length) return { applied: [], discarded: 0, cancelled: false };
+  const items = pending.map(t => ({ t, title: t.titleProposal.title, why: t.titleProposal.why || '', ai: !!t.titleProposal.ai }));
+  const accepted = await reviewTitles(items);
+  if (!accepted) return { applied: [], discarded: 0, cancelled: true };
+  const take = new Set(accepted.map(x => x.t.id)), applied = [], pairs = [];
+  for (const x of items) {
+    const t = S.tracks.get(x.t.id);
+    if (!t || !hasTitleProposal(t)) continue;
+    const f = { titleChecked: true, titleProposal: null };
+    if (take.has(t.id)) { f.title = x.title; applied.push(x); }
+    pairs.push([t, f]);
+  }
+  await setEdits(pairs);
+  return { applied, discarded: items.length - applied.length, cancelled: false };
 }
 
 // ------------------------------------------------- corregir artistas (sin IA)
@@ -1952,7 +2023,7 @@ async function applyArtists(ops) {
   for (const op of ops) {
     const tracks = everyTrack();
     const pairs = op[0] === 'rename' ? AR.planRename(tracks, op[1], op[2]) : AR.planRemove(tracks, op[1]).pairs;
-    for (const [t, fields] of pairs) if (fields.artists && t.titleChecked) fields.titleChecked = false;
+    for (const [t, fields] of pairs) if (fields.artists) { if (t.titleChecked) fields.titleChecked = false; if (t.titleProposal) fields.titleProposal = null; }
     await setEdits(pairs);
     for (const [t] of pairs) touched.set(t.id, t);
   }
@@ -2809,6 +2880,18 @@ const ACTIONS = {
     S.settings.genrePresets = (S.settings.genrePresets || []).filter(g => g !== el.dataset.g);
     S.settings.genrePresetsAt = Date.now();
     await saveKV('settings', false); emit('dirty'); refresh();
+  },
+  async 'titles-proposals'() {
+    if (!devOn()) return;
+    const r = await reviewPendingTitles();
+    if (r.cancelled) { toast('Las propuestas se guardan para más tarde'); return refresh(); }
+    const changed = r.applied.map(x => S.tracks.get(x.t.id)).filter(Boolean);
+    emit('library');
+    if (P.current && changed.some(t => t.id === P.current.id)) { renderMini(); renderNow(); }
+    toast(`${plural(changed.length, 'título corregido', 'títulos corregidos')}${r.discarded ? ` · ${r.discarded} descartados` : ''}`, 6000);
+    const files = changed.filter(x => fileOutdated(x) && cloud.canWriteFile(x));
+    if (files.length) await writeFiles(files, { showTitle: true });
+    refresh();
   },
   async 'catalog-check'() {
     if (!devOn()) return;

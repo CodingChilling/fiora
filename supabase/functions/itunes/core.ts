@@ -12,6 +12,8 @@
 //     proyecto (RPC itunes_take), que comprueba la sesión y lleva el límite de peticiones. A Apple no
 //     le llega ninguna cabecera de la petición original (ni credenciales de nada).
 //   · Caché en memoria y deduplicación de consultas iguales en curso.
+//   · Con ?src=lookup&id=<collectionId>, la lista de canciones de un disco (una consulta para todo el
+//     disco en vez de una por canción, para corregir títulos).
 //   · También, con ?src=mb, búsquedas en MusicBrainz para cuando el navegador recibe 503: MusicBrainz
 //     pide que cada app se identifique con su User-Agent (un navegador no puede) y limita por IP. Solo
 //     búsquedas de «recording» y «release-group», una por segundo, y solo los campos que usa Fiora.
@@ -20,6 +22,8 @@ export type Env = { supabaseUrl: string; publicKey: string; allowedOrigins: stri
 export type Deps = { fetch: typeof fetch; now?: () => number };
 
 const APPLE_SEARCH = 'https://itunes.apple.com/search';
+const APPLE_LOOKUP = 'https://itunes.apple.com/lookup';
+const LOOKUP_LIMIT = 200;               // canciones de un disco (?src=lookup)
 const PARAMS = new Set(['term', 'entity', 'country', 'limit']);
 const ENTITIES = new Set(['song', 'album']);
 const MAX_TERM = 120;
@@ -252,7 +256,9 @@ export function createHandler(env: Env, deps: Deps) {
   }
 
   async function askApple(q: Query): Promise<Item[]> {
-    const url = `${APPLE_SEARCH}?${new URLSearchParams({ term: q.term, media: 'music', entity: q.entity, country: q.country, limit: String(q.limit) })}`;
+    return askAppleUrl(`${APPLE_SEARCH}?${new URLSearchParams({ term: q.term, media: 'music', entity: q.entity, country: q.country, limit: String(q.limit) })}`, q.limit);
+  }
+  async function askAppleUrl(url: string, limit: number): Promise<Item[]> {
     stats.upstream++;
     let r: Response;
     try {
@@ -269,7 +275,39 @@ export function createHandler(env: Env, deps: Deps) {
     if (!body.startsWith('{')) throw new HttpError(502, 'Apple no devolvió JSON');
     let data: unknown;
     try { data = JSON.parse(body); } catch { throw new HttpError(502, 'Apple no devolvió JSON válido'); }
-    return sanitize(data, q.limit);
+    return sanitize(data, limit);
+  }
+
+  /** Lista de canciones de un disco de Apple (por su identificador numérico). */
+  async function handleLookup(url: URL, jwt: string, clientKey: string, origin: string): Promise<Response> {
+    for (const k of url.searchParams.keys()) if (k !== 'src' && k !== 'id' && k !== 'country') throw new HttpError(400, `Parámetro no permitido: ${k.slice(0, 30)}`);
+    if (url.searchParams.getAll('id').length !== 1 || url.searchParams.getAll('country').length > 1) throw new HttpError(400, 'Parámetro repetido o ausente: id');
+    const id = String(url.searchParams.get('id') || '');
+    if (!/^[1-9]\d{0,11}$/.test(id)) throw new HttpError(400, 'id debe ser el número de un disco de Apple', 0, 'lookup');
+    const country = String(url.searchParams.get('country') || 'us').toLowerCase();
+    if (!/^[a-z]{2}$/.test(country)) throw new HttpError(400, 'country debe ser un código de dos letras');
+    const key = `lookup|${country}|${id}`;
+    const hit = cache.get(key);
+    const fresh = hit && now() - hit.at < CACHE_TTL ? hit : null;
+    const shared = inflight.get(key);
+    let items: Item[];
+    if (fresh || shared) {
+      await take(jwt, false, clientKey);
+      if (fresh) { stats.cacheHits++; items = fresh.items; }
+      else { stats.deduped++; items = await (shared as Promise<Item[]>); }
+    } else {
+      const p = (async () => {
+        await take(jwt, true, clientKey);
+        if (now() < appleRestUntil) throw new HttpError(503, 'Apple está limitando las consultas', Math.ceil((appleRestUntil - now()) / 1000), 'apple');
+        const got = await askAppleUrl(`${APPLE_LOOKUP}?${new URLSearchParams({ id, entity: 'song', country, limit: String(LOOKUP_LIMIT) })}`, LOOKUP_LIMIT + 1);
+        cache.set(key, { at: now(), items: got });
+        while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
+        return got;
+      })();
+      inflight.set(key, p);
+      try { items = await p; } finally { if (inflight.get(key) === p) inflight.delete(key); }
+    }
+    return json(200, { results: items }, origin, { 'Cache-Control': 'private, max-age=3600' });
   }
 
   /** Una búsqueda en MusicBrainz, a su ritmo (una por segundo) y con su User-Agent. */
@@ -389,6 +427,10 @@ export function createHandler(env: Env, deps: Deps) {
     try {
       const url = new URL(req.url);
       const m = JWT.exec(req.headers.get('Authorization') || '');
+      if (url.searchParams.get('src') === 'lookup') {
+        if (!m) throw new HttpError(401, 'Inicia sesión en Fiora para usar la búsqueda de Apple', 0, 'session');
+        return await handleLookup(url, m[1], req.headers.get('apikey') || '', origin);
+      }
       if (url.searchParams.get('src') === 'art') {
         if (!m) throw new HttpError(401, 'Inicia sesión en Fiora para usar las carátulas de Apple', 0, 'session');
         return await handleArt(url, m[1], req.headers.get('apikey') || '', origin);
