@@ -79,3 +79,12 @@ Resultado: 17 comprobaciones correctas. **No se ha probado contra servicios de I
 - El resumen dice qué catálogo falló.
 
 Resultado: 9 comprobaciones correctas. `albums-e2e.cjs` comprueba además que, con la clave de IA ilegible, el álbum se busca igualmente en los catálogos.
+
+## Recargar a mitad de una búsqueda
+
+`reload-e2e.cjs` comprueba que las portadas se ponen y se suben a la nube en cuanto se encuentran. Usa ocho canciones y un Apple simulado lento, al que se llega a través de la función. La prueba recarga la app a mitad de la búsqueda y comprueba:
+
+- Que lo encontrado se conserva, con su imagen en el dispositivo y en `_fiora/portadas`.
+- Que al volver a buscar solo se piden las que faltaban.
+
+Resultado: 9 comprobaciones correctas.

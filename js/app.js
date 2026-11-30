@@ -2172,6 +2172,17 @@ async function findCovers(tracks, { write = true } = {}) {
     if (!copies.has(src)) copies.set(src, cloud.coverBlob(src).then(b => (b ? (src[0] === 'u' ? src : store(b, src)) : null)).catch(() => null));
     return copies.get(src);
   };
+  // Subida de una portada a la nube en cuanto está puesta (se vuelve a subir al final solo si después
+  // la ha recibido alguna canción más).
+  const uploaded = new Map();      // portada → nº de canciones que tenía al subirla
+  const uploadNow = async cid => {
+    const affected = coverTracks.get(cid) || [];
+    if (!cloud.configured() || !affected.length || uploaded.get(cid) === affected.length) return true;
+    const image = await cloud.coverBlob(cid, affected[0]).catch(() => null);
+    const ok = !!image && await cloud.uploadCover(cid, image, affected).catch(() => false);
+    if (ok) uploaded.set(cid, affected.length);
+    return ok;
+  };
   const apply = async (t, cid, kind) => {
     t = S.tracks.get(t.id);
     if (!t || !needsCover(t)) return;
@@ -2198,13 +2209,20 @@ async function findCovers(tracks, { write = true } = {}) {
   const artistOf = t => [albumArtistOf(t), ...artistsOf(t)].find(a => !covers.unknownArtist(a)) || '';
   const fileQuery = t => ({ album: t.album, artist: artistOf(t), artists: artistsOf(t), title: t.title });
   const found = new Map();          // disco del catálogo → portada guardada (aunque se llegue por consultas distintas)
+  // Cada portada se pone (y se sube) en cuanto se encuentra: si se recarga la app a mitad de una
+  // búsqueda larga, lo encontrado hasta entonces no se pierde.
   const lookup = async (jobs, what) => {
     const todo = [...jobs.values()].filter(j => !byKey.has(j.key));
     done = 0;
     await pool(todo, async j => {
       const res = await covers.find(j.queries);
       if (res && !found.has(res.id)) { found.set(res.id, store(res.blob, res.id)); from[res.from]++; }
-      byKey.set(j.key, res ? await found.get(res.id) : null);
+      const cid = res ? await found.get(res.id) : null;
+      byKey.set(j.key, cid);
+      if (cid) {
+        for (const x of j.songs) await apply(x.t || x, cid, 'exact');
+        await uploadNow(cid);
+      }
       done++; progress(what, todo.length);
     });
   };
@@ -2298,10 +2316,7 @@ async function findCovers(tracks, { write = true } = {}) {
     }
   }
 
-  if (cloud.configured()) for (const [cid, affected] of coverTracks) {
-    const image = await cloud.coverBlob(cid, affected[0]).catch(() => null);
-    if (!image || !(await cloud.uploadCover(cid, image, affected))) notUploaded++;
-  }
+  if (cloud.configured()) for (const cid of coverTracks.keys()) if (!(await uploadNow(cid))) notUploaded++;
   emit('library');
   if (P.current && changed.some(t => t.id === P.current.id)) { renderMini(); renderNow(); }
   const left = tracks.length - changed.length;
