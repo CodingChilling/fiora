@@ -449,6 +449,13 @@ table.data td:last-child { text-align: right; color: var(--muted); white-space: 
 .lib-h { margin: 18px 0 12px; }
 .lib-sub { margin: 18px 0 8px; font-size: 12.5px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
 .dlg.filters { max-height: 82vh; overflow: hidden auto; gap: 6px; }
+/* Comprobar catálogos */
+.cat-list { display: flex; flex-direction: column; gap: 6px; }
+.cat-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
+.cat-dot { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; font-size: 13px; font-weight: 700; color: #fff; background: #3a9d5d; }
+.cat-row.ko .cat-dot { background: #d04a4a; }
+.cat-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cat-t small { color: var(--muted); overflow-wrap: anywhere; }
 /* Corregir artistas */
 .dlg.art-dlg { max-height: 82vh; gap: 10px; overflow: hidden; }
 .dlg.art-dlg > :not(.art-list) { flex: none; }

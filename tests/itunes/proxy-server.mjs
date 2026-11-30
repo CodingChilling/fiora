@@ -18,7 +18,7 @@ const CATALOG = [
     artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg', previewUrl: 'https://audio-ssl.itunes.apple.com/x.m4a', trackViewUrl: 'https://music.apple.com/x', trackPrice: 1.29, collectionExplicitness: 'notExplicit' },
   { wrapperType: 'track', kind: 'music-video', trackId: 12, trackName: 'DESPECHÁ (vídeo)', artistName: 'ROSALÍA' },      // no es una canción: fuera
   { wrapperType: 'track', kind: 'song', trackId: 13, trackName: 'x'.repeat(400), artistName: 'Largo' },                   // texto demasiado largo: fuera
-  { wrapperType: 'track', kind: 'song', trackId: -1, trackName: 'Hola\u0000<script>', artistName: 'Alguien', releaseDate: 'mañana', trackNumber: 5000 },
+  { wrapperType: 'track', kind: 'song', trackId: -1, trackName: 'Hola\u0000<script>', artistName: 'Alguien', releaseDate: 'mañana', trackNumber: 5000, artworkUrl100: 'https://evil.example/image/thumb/x/100x100bb.jpg' },
 ];
 const appleFetch = async (url, init) => {
   const u = new URL(url);
@@ -48,16 +48,30 @@ const mbFetch = async (url, init) => {
     : { 'release-groups': /Rarezas/.test(q) ? [{ id: '11111111-2222-3333-4444-555555555555', title: 'Rarezas', score: 100, 'primary-type': 'Album', 'artist-credit': [{ name: 'Grupo Raro', artist: { name: 'Grupo Raro' } }], tags: [{ name: 'x' }] }, { id: 'no-es-un-mbid', title: 'Falso' }] : [] };
   return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
 };
-const fetchFor = (url, init) => (String(url).startsWith('https://itunes.apple.com/') ? appleFetch(url, init) : String(url).startsWith('https://musicbrainz.org/ws/2/') ? mbFetch(url, init) : String(url).startsWith(SB) ? fetch(url, init) : Promise.reject(new Error(`Salida no permitida en la prueba: ${url}`)));
+// Servidor de imágenes de Apple simulado: ok (JPEG de verdad), html, big (más de 1 MB), fake (dice JPEG y no lo es), missing (404), limit (403).
+let artMode = 'ok';
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(2000, 7), Buffer.from([0xff, 0xd9])]);
+const artFetch = async (url, init) => {
+  const u = new URL(url);
+  log.push({ url, host: u.host, path: u.pathname, params: Object.fromEntries(u.searchParams), headers: Object.fromEntries(new Headers(init?.headers || {})), redirect: init?.redirect, credentials: init?.credentials, art: true });
+  if (artMode === 'html') return new Response('<html>no</html>', { headers: { 'Content-Type': 'text/html' } });
+  if (artMode === 'big') return new Response(Buffer.concat([JPEG, Buffer.alloc(1100 * 1024)]), { headers: { 'Content-Type': 'image/jpeg' } });
+  if (artMode === 'fake') return new Response(Buffer.alloc(3000, 65), { headers: { 'Content-Type': 'image/jpeg' } });
+  if (artMode === 'missing') return new Response('', { status: 404 });
+  if (artMode === 'limit') return new Response('', { status: 403 });
+  return new Response(JPEG, { headers: { 'Content-Type': 'image/jpeg' } });
+};
+const fetchFor = (url, init) => (/^https:\/\/is[1-5]-ssl\.mzstatic\.com\//.test(String(url)) ? artFetch(url, init) : (String(url).startsWith('https://itunes.apple.com/') ? appleFetch(url, init) : String(url).startsWith('https://musicbrainz.org/ws/2/') ? mbFetch(url, init) : String(url).startsWith(SB) ? fetch(url, init) : Promise.reject(new Error(`Salida no permitida en la prueba: ${url}`))));
 const fresh = (key = 'clave-publica') => { handler = createHandler({ supabaseUrl: SB, publicKey: key, allowedOrigins: ORIGINS }, { fetch: fetchFor }); };
 fresh();
 
 http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://${req.headers.host}`);
+  if (u.pathname === '/__art') { artMode = u.searchParams.get('mode') || 'ok'; res.writeHead(200); return res.end(artMode); }
   if (u.pathname === '/__mb') { mbMode = u.searchParams.get('mode') || 'ok'; res.writeHead(200); return res.end(mbMode); }
   if (u.pathname === '/__apple') { mode = u.searchParams.get('mode') || 'ok'; res.writeHead(200); return res.end(mode); }
   if (u.pathname === '/__log') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ log, stats: handler.stats })); }
-  if (u.pathname === '/__reset') { log = []; mode = 'ok'; mbMode = 'ok'; fresh(u.searchParams.has('nokey') ? '' : 'clave-publica'); res.writeHead(200); return res.end('ok'); }
+  if (u.pathname === '/__reset') { log = []; mode = 'ok'; mbMode = 'ok'; artMode = 'ok'; fresh(u.searchParams.has('nokey') ? '' : 'clave-publica'); res.writeHead(200); return res.end('ok'); }
   const chunks = []; for await (const c of req) chunks.push(c);
   const request = new Request(`http://localhost:${PORT}${req.url}`, { method: req.method, headers: req.headers, body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? undefined : Buffer.concat(chunks) });
   const r = await handler(request);

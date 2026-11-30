@@ -61,8 +61,9 @@ const sql = q => fetch(`${API}/__sql`, { method: 'POST', body: q }).then(r => r.
   const items = body.results || [];
   console.log('     ' + JSON.stringify(items));
   check(items.length === 2 && items[0].trackName === 'DESPECHÁ' && items[0].collectionName === 'MOTOMAMI +' && items[0].trackNumber === 17 && items[0].releaseDate === '2022-07-28T07:00:00Z', '   Datos de la canción: título, álbum, pista y fecha');
-  const leaked = items.flatMap(Object.keys).filter(k => /artwork|preview|Url|Price|Explicit/i.test(k));
-  check(!leaked.length, `   Sin carátulas, enlaces, vistas previas ni precios (${leaked.join(', ') || 'ninguno'})`);
+  const leaked = items.flatMap(Object.keys).filter(k => k !== 'artworkUrl100' && /artwork|preview|Url|Price|Explicit/i.test(k));
+  check(!leaked.length, `   Sin enlaces, vistas previas ni precios (${leaked.join(', ') || 'ninguno'})`);
+  check(items[0].artworkUrl100 === 'https://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg' && !items.find(i => i.artistName === 'Alguien')?.artworkUrl100, '   La carátula solo si es de los servidores de imágenes de Apple (la de otra web se quita)');
   check(!items.some(i => i.trackName === 'DESPECHÁ (vídeo)') && !items.some(i => (i.trackName || '').length > 300), '   Fuera lo que no es una canción y los textos anómalos');
   const odd = items.find(i => i.artistName === 'Alguien') || {};
   check(odd.trackName === 'Hola<script>' && !('trackId' in odd) && !('releaseDate' in odd) && !('trackNumber' in odd), '   Valores no válidos (id negativo, fecha y pista imposibles, caracteres de control) se descartan');
@@ -102,6 +103,27 @@ const sql = q => fetch(`${API}/__sql`, { method: 'POST', body: q }).then(r => r.
   r = await ask({ ...Q, term: 'sin ninguna clave' }, { token: A, headers: { apikey: 'no-es-una-clave' } });
   const nk = await r.json();
   check(r.status === 500 && nk.code === 'key' && /FIORA_PUBLIC_KEY/.test(nk.error), `   Sin ninguna clave válida, lo dice claramente («${nk.error}»)`);
+
+  // --- 6d. Carátulas de Apple a través de la función (?src=art)
+  await fetch(`${PROXY}/__reset`);
+  const ART_URL = 'https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ab/cd/x.jpg/100x100bb.jpg';
+  r = await ask({ src: 'art', url: ART_URL }, { token: A, headers: { Cookie: 'sesion=secreta', 'X-B2-Key': 'K003secreto' } });
+  const img = Buffer.from(await r.arrayBuffer());
+  L = await log();
+  const artCall = L.log.find(x => x.art) || {};
+  check(r.status === 200 && r.headers.get('content-type') === 'image/jpeg' && img[0] === 0xff && img[1] === 0xd8 && r.headers.get('x-content-type-options') === 'nosniff' && r.headers.get('access-control-allow-origin') === ORIGIN, '6d. Carátula de Apple a través de la función: JPEG, con nosniff y CORS solo para Fiora');
+  check(artCall.path === '/image/thumb/Music/v4/ab/cd/x.jpg/600x600bb.jpg' && artCall.redirect === 'error' && artCall.credentials === 'omit' && !Object.keys(artCall.headers).some(h => /cookie|authorization|b2|apikey/i.test(h)), `   Se pide a 600 px, sin seguir redirecciones y sin ninguna cabecera de la petición original (${JSON.stringify(artCall.headers)})`);
+  r = await ask({ src: 'art', url: ART_URL }, { token: A });
+  check(r.status === 200 && (await log()).log.filter(x => x.art).length === 1, '   La segunda vez sale de la caché');
+  const artBad = [];
+  for (const u of ['https://evil.example/image/thumb/x/100x100bb.jpg', 'https://is1-ssl.mzstatic.com.evil.example/image/thumb/x/100x100bb.jpg', 'http://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg',
+    'https://is1-ssl.mzstatic.com/image/thumb/../../x/100x100bb.jpg', 'https://is1-ssl.mzstatic.com/otra/ruta/x.jpg', 'https://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg?redirect=evil', 'https://localhost/image/thumb/x/100x100bb.jpg']) artBad.push((await ask({ src: 'art', url: u }, { token: A })).status);
+  artBad.push((await ask({ src: 'art', url: ART_URL, extra: '1' }, { token: A })).status);
+  check(artBad.every(x => x === 400) && !(await log()).log.some(x => x.art && !/^\/image\/thumb\/Music/.test(x.path)), `   Otras webs, http, rutas con «..», otros caminos, parámetros o hosts parecidos: 400 sin salir a ningún sitio (${artBad.join(', ')})`);
+  check((await ask({ src: 'art', url: ART_URL })).status === 401, '   Sin sesión: 401');
+  const artUp = {};
+  for (const m of ['html', 'big', 'fake', 'missing']) { await fetch(`${PROXY}/__reset`); await fetch(`${PROXY}/__art?mode=${m}`); artUp[m] = (await ask({ src: 'art', url: ART_URL }, { token: A })).status; }
+  check(artUp.html === 502 && artUp.big === 502 && artUp.fake === 502 && artUp.missing === 404, `   Lo que no es una imagen JPEG/PNG de verdad, o pesa más de 1 MB, se rechaza; si no existe, 404 (${JSON.stringify(artUp)})`);
 
   // --- 6c. MusicBrainz a través de la función (cuando al navegador lo rechaza)
   await fetch(`${PROXY}/__reset`);

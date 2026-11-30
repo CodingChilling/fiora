@@ -26,7 +26,7 @@ const plog = async () => (await fetch(`${PROXY}/__log`)).json();
       toProxy.push({ method: route.request().method(), q: u.search });
       await route.fulfill({ response: await route.fetch({ url: `${PROXY}/${u.search}` }) });
     });
-    await ctx.route(/itunes\.apple\.com|mzstatic\.com/, route => { direct.push(route.request().url()); route.abort('failed'); });
+    await ctx.route(url => /(^|\.)(itunes\.apple\.com|mzstatic\.com)$/.test(url.hostname), route => { direct.push(route.request().url()); route.abort('failed'); });
     // MusicBrainz directo: no conoce nada (contesta vacío) o, con mbDirect = 'limit', rechaza (503).
     await ctx.route('https://musicbrainz.org/**', route => {
       mbDirectCalls++;
@@ -67,6 +67,13 @@ const plog = async () => (await fetch(`${PROXY}/__log`)).json();
   await page.evaluate(async () => { const c = await import('./js/covers.js'); await Promise.all([1, 2, 3].map(() => c.albumOf({ title: 'Hola', artist: 'Nadie' }))); });
   check(toProxy.filter(x => x.method === 'GET').length - n0 === 1, '   Tres búsquedas iguales a la vez: una sola consulta al proxy');
 
+  // --- 2b. Portada de Apple a través de la función (búsqueda y carátula)
+  const cov = await page.evaluate(async () => { const c = await import('./js/covers.js'); c.resetTrouble(); const r = await c.find([{ album: 'MOTOMAMI +', artist: 'ROSALÍA', title: 'DESPECHÁ' }], { direct: true }); return r ? { from: r.from, type: r.blob.type, size: r.blob.size } : { t: c.troubles() }; });
+  L = await plog();
+  const artReq = L.log.find(x => x.art);
+  check(cov?.from === 'apple' && cov.type === 'image/jpeg' && cov.size > 500, `2b. Portada de Apple, buscada y descargada a través de la función (${JSON.stringify(cov)})`);
+  check(artReq && /\/600x600bb\.jpg$/.test(artReq.path) && !direct.length, '   La carátula se pide a 600 px desde la función; el navegador no contacta con Apple');
+
   // --- 3. El límite de la base de datos llega hasta Fiora: deja descansar a Apple y sigue sin él
   await fetch(`${API}/__sql`, { method: 'POST', body: "update public.itunes_usage set hits = 18 where bucket = 'global:m'" });
   const r3 = await page.evaluate(async () => { const c = await import('./js/covers.js'); c.resetTrouble(); const a = await c.albumOf({ title: 'Otra', artist: 'Distinta' }); return { a, t: c.troubles() }; });
@@ -88,6 +95,18 @@ const plog = async () => (await fetch(`${PROXY}/__log`)).json();
   check(mbDirectCalls === directBefore, '   Después, durante un rato, va directamente por la función (sin volver a chocar con el bloqueo)');
 
   mbDirect = 'ok';
+  // --- 3c. «Comprobar catálogos»: una prueba real de cada fuente desde el dispositivo
+  await fetch(`${API}/__sql`, { method: 'POST', body: 'delete from public.itunes_usage' });
+  await fetch(`${PROXY}/__reset`);
+  mbDirect = 'ok';
+  const diag = await page.evaluate(async () => (await import('./js/covers.js')).diagnose());
+  console.log('     ' + diag.map(d => `${d.ok ? '✓' : '✕'} ${d.name}: ${d.detail}`).join('\n     '));
+  const dn = n => diag.find(d => d.name.startsWith(n)) || {};
+  check(diag.length === 6 && dn('Apple (búsqueda').ok === false && /Apple no devolvió nada/.test(dn('Apple (búsqueda').detail), '3c. Comprobar catálogos: seis fuentes; Apple sin resultados para la prueba lo dice');
+  check(dn('MusicBrainz (directo').ok && dn('MusicBrainz (a través').ok, '   MusicBrainz directo y a través de la función, comprobados por separado');
+  check(dn('YouTube Music').ok === false && /Piped/.test(dn('YouTube Music').detail), '   Piped caído: lo dice');
+  check(diag.every(d => typeof d.ms === 'number' && d.detail), '   Cada fuente con su motivo y su tiempo');
+
   // --- 4. Sin sesión no se usa (y el proxy no lo permitiría)
   const ctx2 = await b.newContext();
   await setup(ctx2);

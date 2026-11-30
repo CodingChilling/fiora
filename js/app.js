@@ -1063,9 +1063,10 @@ async function viewSettings(sec) {
       <section class="panel"><h2>Álbumes y portadas</h2>
         <div class="actions">
           <button class="btn" data-act="ai-covers" ${coverless ? '' : 'disabled'}>${icon('disc')}${coverless ? `Buscar portada de ${plural(coverless, 'canción', 'canciones')} sin portada` : 'No quedan canciones sin portada por buscar'}</button>
-          <button class="btn" data-act="ai-albums" ${albumless ? '' : 'disabled'}>${icon('library')}${albumless ? `Buscar álbum de ${plural(albumless, 'canción', 'canciones')} sin álbum` : 'No quedan canciones sin álbum por buscar'}</button></div>
+          <button class="btn" data-act="ai-albums" ${albumless ? '' : 'disabled'}>${icon('library')}${albumless ? `Buscar álbum de ${plural(albumless, 'canción', 'canciones')} sin álbum` : 'No quedan canciones sin álbum por buscar'}</button>
+          <button class="btn ghost" data-act="catalog-check">${icon('sync')}Comprobar catálogos</button></div>
           ${albumTried ? `<small class="muted">${plural(albumTried, 'canción', 'canciones')} sin álbum ya se ${albumTried === 1 ? 'buscó' : 'buscaron'} sin encontrarlo; puedes reintentarlo desde su menú ⋯ → «Buscar álbum».</small>` : ''}
-          <details class="more flat"><summary>Cómo se buscan las portadas</summary><p>Las imágenes salen de YouTube Music (a través de Piped) y de MusicBrainz (Cover Art Archive). Si has iniciado sesión, Apple (iTunes) ayuda a identificar el disco. Si has configurado IA, se usa para las canciones que siguen sin identificar. Si no aparece la portada, Fiora usa la de otra canción del mismo álbum o artista, o genera una con el título.</p></details></section>
+          <details class="more flat"><summary>Cómo se buscan las portadas</summary><p>Primero en Apple (iTunes), a través de la función de tu proyecto de Supabase y con la sesión iniciada: da el disco y su portada a 600 px. Después, YouTube Music (a través de Piped) y MusicBrainz (Cover Art Archive). Si has configurado IA, se usa para las canciones que siguen sin identificar. Si no aparece la portada, Fiora usa la de otra canción del mismo álbum o artista, o genera una con el título. Si algo no funciona, «Comprobar catálogos» prueba cada fuente desde este dispositivo y dice cuál falla y por qué.</p></details></section>
       <section class="panel"><h2>Títulos de las canciones</h2>
         <p>Quita añadidos del nombre del archivo y contrasta la ortografía con catálogos musicales. Puedes revisar los cambios antes de aplicarlos.</p>
         <div class="actions"><button class="btn" data-act="ai-titles" ${unchecked ? '' : 'disabled'}>${icon('edit')}${unchecked ? `Corregir títulos de ${plural(unchecked, 'canción', 'canciones')} sin revisar` : 'Todos los títulos están revisados'}</button>
@@ -2793,6 +2794,20 @@ const ACTIONS = {
     S.settings.genrePresets = (S.settings.genrePresets || []).filter(g => g !== el.dataset.g);
     S.settings.genrePresetsAt = Date.now();
     await saveKV('settings', false); emit('dirty'); refresh();
+  },
+  async 'catalog-check'() {
+    if (!devOn()) return;
+    openSheet(`<div class="dlg cat-dlg"><h3>Comprobar catálogos</h3><p>Probando cada fuente desde este dispositivo, con una búsqueda real…</p><div class="cat-list"><p class="muted">Puede tardar hasta un minuto.</p></div></div>`);
+    const rows = await covers.diagnose();
+    if (!sheet.open || !$('.cat-dlg', sheet)) return;
+    const okN = rows.filter(r => r.ok).length;
+    setHTML($('.cat-dlg', sheet), `<h3>Comprobar catálogos</h3>
+      <p>${okN === rows.length ? 'Todas las fuentes funcionan desde este dispositivo.' : `${okN} de ${rows.length} fuentes funcionan desde este dispositivo.`}</p>
+      <div class="cat-list">${rows.map(r => `<div class="cat-row ${r.ok ? 'ok' : 'ko'}"><span class="cat-dot" aria-hidden="true">${r.ok ? '✓' : '✕'}</span>
+        <span class="cat-t"><b>${esc(r.name)}</b><small>${esc(r.detail || '')} · ${(r.ms / 1000).toFixed(1)} s</small></span></div>`).join('')}</div>
+      <small class="muted">Si mandas una captura de esta lista, se ve exactamente qué falla.</small>
+      <div class="actions"><button class="btn" data-act="catalog-check">${icon('sync')}Repetir</button><button class="btn primary" data-x>Cerrar</button></div>`);
+    sheetClick = e => { if (e.target.closest('[data-x]')) sheet.close(); };
   },
   async 'ai-covers'() {
     if (!devOn()) return;

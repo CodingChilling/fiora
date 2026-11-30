@@ -3,9 +3,10 @@
 // Qué hace y qué no:
 //   · Solo consulta https://itunes.apple.com/search, con parámetros fijos y validados (no es un proxy
 //     abierto: no acepta URL, hosts ni parámetros libres, y no sigue redirecciones).
-//   · Solo devuelve JSON, y solo campos de texto y números comprobados. No devuelve carátulas ni
-//     enlaces: las condiciones de Apple solo permiten usar su arte promocional para promocionar su
-//     tienda, así que Fiora usa Apple solo para identificar canciones (título, álbum, año, pista).
+//   · Solo devuelve JSON, y solo campos de texto y números comprobados, más la dirección de la carátula
+//     si es de los servidores de imágenes de Apple. Con ?src=art descarga esa carátula (solo de esos
+//     servidores, solo JPEG/PNG y como mucho 1 MB). Nota: las condiciones de Apple solo permiten usar su
+//     arte promocional para promocionar su tienda; el dueño de Fiora decidió usarlo para uso personal.
 //   · CORS solo para los orígenes autorizados de Fiora.
 //   · Exige sesión de Supabase: el token del usuario se reenvía solo a la base de datos del propio
 //     proyecto (RPC itunes_take), que comprueba la sesión y lleva el límite de peticiones. A Apple no
@@ -37,7 +38,15 @@ export type Item = {
   wrapperType: 'track' | 'collection'; trackId?: number; collectionId?: number; artistId?: number;
   trackName?: string; artistName?: string; collectionName?: string; collectionArtistName?: string;
   primaryGenreName?: string; releaseDate?: string; trackNumber?: number; trackCount?: number; discNumber?: number;
+  artworkUrl100?: string;
 };
+// Carátulas: solo de los servidores de imágenes de Apple, con esta forma de dirección.
+const ART = /^https:\/\/is[1-5]-ssl\.mzstatic\.com\/image\/thumb\/[A-Za-z0-9._~%\/+=-]{1,400}\/(\d{2,4})x(\d{2,4})(bb)?\.(jpg|png)$/;
+const ART_MAX = 1024 * 1024;
+/** Dirección de carátula válida, o undefined. */
+export const artUrl = (v: unknown) => (typeof v === 'string' && v.length <= 600 && ART.test(v) && !v.includes('..') ? v : undefined);
+/** La misma carátula a 600 px (Apple pone el tamaño en la dirección). */
+export const art600 = (u: string) => u.replace(/\/\d{2,4}x\d{2,4}(bb)?\.(jpg|png)$/, '/600x600bb.jpg');
 
 class HttpError extends Error {
   status: number; retry: number; code: string;
@@ -87,6 +96,7 @@ export function sanitize(data: unknown, limit = MAX_LIMIT): Item[] {
       trackName: text(x.trackName), artistName: text(x.artistName), collectionName: text(x.collectionName),
       collectionArtistName: text(x.collectionArtistName), primaryGenreName: text(x.primaryGenreName, 80),
       releaseDate: date(x.releaseDate), trackNumber: small(x.trackNumber), trackCount: small(x.trackCount), discNumber: small(x.discNumber),
+      artworkUrl100: artUrl(x.artworkUrl100),
     };
     if (!item.artistName || !(item.trackName || item.collectionName)) continue;
     for (const k of Object.keys(item) as (keyof Item)[]) if (item[k] === undefined) delete item[k];
@@ -188,7 +198,10 @@ export function createHandler(env: Env, deps: Deps) {
   let appleRestUntil = 0, mbNext = 0, mbRestUntil = 0;
   const mbCache = new Map<string, { at: number; body: unknown }>();
   const mbInflight = new Map<string, Promise<unknown>>();
-  const stats = { upstream: 0, cacheHits: 0, deduped: 0, mb: 0 };
+  const stats = { upstream: 0, cacheHits: 0, deduped: 0, mb: 0, art: 0 };
+  const artCache = new Map<string, { at: number; type: string; bytes: Uint8Array }>();
+  const artInflight = new Map<string, Promise<{ type: string; bytes: Uint8Array }>>();
+  const ART_CACHE_MAX = 60;   // imágenes en memoria (unos 6 MB como mucho)
 
   const cors = (origin: string): Record<string, string> => ({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin' });
   const json = (status: number, body: unknown, origin: string | null, extra: Record<string, string> = {}) =>
@@ -300,6 +313,66 @@ export function createHandler(env: Env, deps: Deps) {
     return json(200, body, origin, { 'Cache-Control': 'private, max-age=3600' });
   }
 
+  /** Descarga una carátula de Apple (ya validada) y comprueba que es una imagen JPEG o PNG pequeña. */
+  async function askArt(url: string): Promise<{ type: string; bytes: Uint8Array }> {
+    if (now() < appleRestUntil) throw new HttpError(503, 'Apple está limitando las consultas', Math.ceil((appleRestUntil - now()) / 1000), 'apple');
+    stats.art++;
+    let r: Response;
+    try {
+      r = await withTimeout(UPSTREAM_WAIT, signal => deps.fetch(url, { method: 'GET', headers: { Accept: 'image/jpeg, image/png' }, redirect: 'error', credentials: 'omit', signal }));
+    } catch { throw new HttpError(504, 'Apple no ha respondido a tiempo con la carátula', 30, 'apple'); }
+    if (r.status === 403 || r.status === 429) { appleRestUntil = now() + APPLE_COOLDOWN; throw new HttpError(503, `Apple rechaza la descarga de carátulas (${r.status})`, APPLE_COOLDOWN / 1000, 'apple'); }
+    if (r.status === 404) throw new HttpError(404, 'Apple no tiene esa carátula', 0, 'art');
+    if (!r.ok) throw new HttpError(502, `Apple respondió ${r.status} con la carátula`, 30, 'apple');
+    const type = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (type !== 'image/jpeg' && type !== 'image/png') { await r.body?.cancel().catch(() => {}); throw new HttpError(502, 'Apple no devolvió una imagen', 30, 'apple'); }
+    const reader = r.body?.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    if (reader) for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > ART_MAX) { await reader.cancel().catch(() => {}); throw new HttpError(502, 'Carátula demasiado grande', 0, 'art'); }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const c of chunks) { bytes.set(c, at); at += c.byteLength; }
+    // Comprueba la firma del archivo, no solo lo que dice la cabecera.
+    const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const png = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+    if (size < 100 || !(jpeg || png)) throw new HttpError(502, 'Apple no devolvió una imagen válida', 30, 'apple');
+    return { type: jpeg ? 'image/jpeg' : 'image/png', bytes };
+  }
+
+  async function handleArt(url: URL, jwt: string, clientKey: string, origin: string): Promise<Response> {
+    for (const k of url.searchParams.keys()) if (k !== 'src' && k !== 'url') throw new HttpError(400, `Parámetro no permitido: ${k.slice(0, 30)}`);
+    if (url.searchParams.getAll('url').length !== 1) throw new HttpError(400, 'Falta la dirección de la carátula');
+    const raw = artUrl(url.searchParams.get('url'));
+    if (!raw) throw new HttpError(400, 'Solo se admiten carátulas de los servidores de imágenes de Apple', 0, 'art');
+    const target = art600(raw);
+    // Cuenta en el límite de la persona (no en el cupo de búsquedas a Apple).
+    await take(jwt, false, clientKey);
+    const hit = artCache.get(target);
+    let img: { type: string; bytes: Uint8Array };
+    if (hit && now() - hit.at < CACHE_TTL) { stats.cacheHits++; img = hit; }
+    else {
+      let p = artInflight.get(target);
+      if (p) stats.deduped++;
+      else {
+        p = askArt(target).then(v => { artCache.set(target, { at: now(), ...v }); while (artCache.size > ART_CACHE_MAX) artCache.delete(artCache.keys().next().value as string); return v; });
+        artInflight.set(target, p);
+        p.finally(() => artInflight.delete(target)).catch(() => {});
+      }
+      img = await p;
+    }
+    return new Response(img.bytes, {
+      status: 200,
+      headers: { 'Content-Type': img.type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400', 'Content-Security-Policy': "default-src 'none'", ...cors(origin) },
+    });
+  }
+
   async function handle(req: Request): Promise<Response> {
     const origin = req.headers.get('Origin');
     if (!origin || !allowed.has(origin)) return json(403, { error: 'Origen no autorizado' }, null);
@@ -313,6 +386,10 @@ export function createHandler(env: Env, deps: Deps) {
     try {
       const url = new URL(req.url);
       const m = JWT.exec(req.headers.get('Authorization') || '');
+      if (url.searchParams.get('src') === 'art') {
+        if (!m) throw new HttpError(401, 'Inicia sesión en Fiora para usar las carátulas de Apple', 0, 'session');
+        return await handleArt(url, m[1], req.headers.get('apikey') || '', origin);
+      }
       if (url.searchParams.get('src') === 'mb') {
         if (!m) throw new HttpError(401, 'Inicia sesión en Fiora para usar este servicio', 0, 'session');
         return await handleMb(url, m[1], req.headers.get('apikey') || '', origin);

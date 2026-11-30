@@ -76,7 +76,7 @@ const PNG = fs.readFileSync(path.join(DIR, 'p.png'));
   mode.piped = 'ok';
   const r5 = await ev(async () => (await import('./js/covers.js')).find([{ album: 'Disco Raro', artist: 'Grupo Raro' }]));
   check(!r5 && calls.piped === pipedBefore, '   Mientras descansa no se le pregunta');
-  await advance(61000 + 61000);
+  await advance(31 * 60000);   // Piped descansa 30 minutos
   const r6 = await ev(async () => { const x = await (await import('./js/covers.js')).find([{ album: 'Disco Raro', artist: 'Grupo Raro' }]); return x?.from || null; });
   check(r6 === 'youtube' && calls.piped > pipedBefore, '5. Pasado el descanso, Piped se vuelve a probar y da la portada');
 

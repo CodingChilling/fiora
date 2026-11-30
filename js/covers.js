@@ -1,9 +1,9 @@
 // Portadas, álbumes y títulos que faltan (modo desarrollador), con catálogos públicos y gratuitos:
-//   · Apple (iTunes Search API), solo para IDENTIFICAR canciones (título oficial, álbum, año, pista).
-//     Se consulta a través de la Edge Function «itunes» del proyecto de Supabase (un proxy cerrado:
-//     el navegador nunca habla con Apple ni ejecuta nada suyo), con la sesión iniciada. Sus carátulas
-//     no se usan: las condiciones de Apple solo permiten usar su arte promocional para promocionar
-//     su tienda. Apple pide no pasar de unas 20 consultas por minuto.
+//   · Apple (iTunes Search API): una consulta da el disco, su portada (600 px) y los datos de la canción.
+//     Se consulta, y su carátula se descarga, a través de la Edge Function «itunes» del proyecto de
+//     Supabase (un proxy cerrado: el navegador nunca habla con Apple ni ejecuta nada suyo), con la
+//     sesión iniciada. Sus condiciones solo permiten usar su arte para promocionar su tienda: el dueño
+//     de Fiora decidió usarlo para uso personal. Apple pide no pasar de unas 20 consultas por minuto.
 //   · YouTube Music, a través de Piped: servidores públicos de voluntarios que replican YouTube y
 //     dejan consultarlo desde el navegador. Tiene casi todo, pero sus servidores van y vienen: se
 //     prueban varios y, si ninguno contesta, se sigue sin ellos. Solo se aceptan imágenes cuadradas
@@ -114,7 +114,16 @@ async function mbViaProxy(path) {
   const body = await r.json().catch(() => null);
   return body && typeof body === 'object' ? body : undefined;
 }
+const MB_TTL = 30 * 86400000;     // búsquedas de MusicBrainz guardadas en el dispositivo: 30 días
 async function mb(path) {
+  const key = `mb:${path}`;
+  const saved = await db.get('kv', key).catch(() => null);
+  if (saved && Date.now() - saved.at < MB_TTL && saved.body && typeof saved.body === 'object') return saved.body;
+  const body = await mbNow(path);
+  if (body && typeof body === 'object') db.put('kv', key, { at: Date.now(), body }).catch(() => {});
+  return body;
+}
+async function mbNow(path) {
   for (let attempt = 0; ; attempt++) {
     if (firstMb) firstMb = false; else await mbSlot();
     if (Date.now() < mbProxy.until) {
@@ -141,7 +150,7 @@ async function mb(path) {
 }
 
 // --- Apple ---------------------------------------------------------------
-const apple = { pause: 0, fails: 0, next: 0, off: '' };
+const apple = { pause: 0, fails: 0, next: 0, off: '', imgOff: false };
 /** Apple ha fallado: descansa un rato (1, 2, 4… hasta 10 minutos) y se sigue con los demás catálogos. */
 function appleFailed(why, retryS = 0) { apple.fails++; apple.pause = Date.now() + Math.max(retryS * 1000, backoff(apple.fails)); trouble.set('Apple', why); }
 /**
@@ -199,6 +208,7 @@ async function itunesNow(q, key) {
   const results = body.results.slice(0, 15).filter(x => x && typeof x === 'object').map(x => ({
     trackName: str(x.trackName), artistName: str(x.artistName), collectionName: str(x.collectionName), collectionArtistName: str(x.collectionArtistName),
     releaseDate: str(x.releaseDate), trackNumber: num(x.trackNumber), trackCount: num(x.trackCount), collectionId: num(x.collectionId),
+    artworkUrl100: APPLE_ART.test(x.artworkUrl100 || '') ? x.artworkUrl100 : undefined,
   }));
   apple.fails = 0;
   db.put('kv', key, { at: Date.now(), results }).catch(() => {});
@@ -214,6 +224,46 @@ async function appleRelease({ artist, artists, title }) {
 // Cada imagen se descarga una sola vez aunque la pidan a la vez varias canciones del mismo disco.
 const images = new Map();
 const once = (key, fn) => { if (!images.has(key)) images.set(key, fn()); return images.get(key); };
+
+// Carátulas de Apple: solo de sus servidores de imágenes, y siempre a través de la función.
+const APPLE_ART = /^https:\/\/is[1-5]-ssl\.mzstatic\.com\/image\/thumb\/[A-Za-z0-9._~%/+=-]{1,400}\/\d{2,4}x\d{2,4}(bb)?\.(jpg|png)$/;
+function appleImage(url) { return APPLE_ART.test(url || '') ? once(`apple:${url}`, () => appleImageNow(url)) : Promise.resolve(null); }
+async function appleImageNow(url) {
+  if (apple.off || Date.now() < apple.pause || !account.user()) return null;
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), WAIT);
+  let r;
+  try { r = await account.authFetch(`${ITUNES_FN}?${new URLSearchParams({ src: 'art', url })}`, { signal: ac.signal }); }
+  catch { appleFailed(navigator.onLine ? 'el proxy de Apple no responde' : 'sin conexión'); return null; }
+  finally { clearTimeout(timer); }
+  if (r.status === 404) return null;                     // Apple no tiene esa carátula
+  if (!r.ok) {
+    const body = await r.json().catch(() => null);
+    const why = typeof body?.error === 'string' ? body.error.replace(/[<>]/g, '').slice(0, 160) : `el proxy respondió ${r.status}`;
+    // Una versión antigua de la función no conoce las carátulas: no se insiste.
+    if (r.status === 400 && /src|url/.test(why)) { apple.imgOff = true; trouble.set('Apple', 'la función no descarga carátulas: vuelve a desplegar la última versión'); return null; }
+    appleFailed(why, +r.headers.get('Retry-After') || 0);
+    return null;
+  }
+  const blob = await r.blob().catch(() => null);
+  return blob && /^image\/(jpeg|png)$/.test(blob.type) && blob.size > 500 ? blob : null;
+}
+/** Portada en Apple de un disco (o, sin disco, del single o disco donde está la canción). undefined: no se ha podido consultar. */
+async function appleFind({ album, artist, artists, title = '' }) {
+  const credit = x => [{ name: x.artistName }];
+  if (album) {
+    const res = await itunes({ term: `${artist} ${album}`, entity: 'album' });
+    if (res === undefined) return undefined;
+    const hit = res.find(x => sameTitle(x.collectionName, album) && sameArtist(credit(x), artist, artists) && x.artworkUrl100);
+    if (hit) return { url: hit.artworkUrl100, id: `apple:${hit.collectionId || hit.collectionName}`, title: hit.collectionName };
+  }
+  if (title) {
+    const res = await itunes({ term: `${artist} ${lessFeat(title)}`, entity: 'song' });
+    if (res === undefined) return undefined;
+    const hit = res.find(x => matchingRecording(x.trackName, title) && sameArtist(credit(x), artist, artists) && (!album || sameTitle(x.collectionName, album) || sameTitle(x.collectionName, title)) && x.artworkUrl100);
+    if (hit) return { url: hit.artworkUrl100, id: `apple:${hit.collectionId || hit.collectionName}`, title: hit.collectionName };
+  }
+  return null;
+}
 
 /**
  * Grupos de lanzamiento de MusicBrainz que encajan con un álbum (o single) y su artista, del más
@@ -285,7 +335,7 @@ function pipedPick(q2, filter) {
         } catch { /* no contesta o el navegador no deja leerlo */ }
         piped.bad.add(base);
       }
-      piped.fails++; piped.offUntil = Date.now() + backoff(piped.fails);
+      piped.fails++; piped.offUntil = Date.now() + Math.max(30 * 60000, backoff(piped.fails));   // sus servidores públicos caen a menudo
       trouble.set('YouTube Music', 'ningún servidor de Piped responde');
       return null;
     })();
@@ -348,11 +398,13 @@ async function pipedFind({ album, artist, artists, title = '' }) {
 
 /**
  * Busca la portada de un lanzamiento. Prueba con cada consulta (lo que dijo la IA, lo que traía el
- * archivo). Si la canción no trae álbum, Apple dice en qué disco salió (solo el nombre: sus carátulas
- * no se usan). La imagen sale de YouTube Music o de MusicBrainz (Cover Art Archive).
- * Devuelve {blob, id, title, from: 'youtube'|'musicbrainz'} o null.
+ * archivo), primero en Apple (a través de la función), luego en YouTube Music y por último en
+ * MusicBrainz (Cover Art Archive), que solo se consulta para lo que Apple y YouTube Music no tienen.
+ * Devuelve {blob, id, title, from: 'apple'|'youtube'|'musicbrainz'} o null.
+ * Con `direct`, MusicBrainz se salta si Apple ha contestado (la app no lo usa: su segunda pasada solo
+ * busca con lo que identifica la IA).
  */
-export async function find(queries) {
+export async function find(queries, { direct = false } = {}) {
   const seen = new Set(), list = [];
   const push = query => {
     const key = JSON.stringify([norm(query.album), norm(query.artist), norm(query.title), query.artists?.map(norm)]);
@@ -360,17 +412,24 @@ export async function find(queries) {
   };
   for (const query of queries) {
     if (!query?.artist || unknownArtist(query.artist) || !(query.album || query.title)) continue;
-    if (!query.album && query.title) {
-      const album = await appleRelease(query);
-      if (album) push({ ...query, album });
-    }
     push(query);
+  }
+  const asked = [];
+  for (const query of [...list]) {
+    const a = await appleFind(query);
+    if (a !== undefined) asked.push(query);
+    if (!a) continue;
+    const blob = apple.imgOff ? null : await appleImage(a.url);
+    if (blob) return { blob, id: a.id, title: a.title, from: 'apple' };
+    // Apple sabe el disco pero no se ha podido descargar su carátula: se busca ese disco en los demás.
+    if (!query.album && a.title) push({ ...query, album: releaseName(a.title) });
   }
   for (const query of list) {
     const y = await pipedFind(query);
     if (y) return y;
   }
   for (const query of list) {
+    if (direct && asked.includes(query)) continue;
     for (const c of await candidates(query)) {
       const blob = await frontCover(c.id);
       if (blob) return { blob, id: c.id, title: c.title, from: 'musicbrainz' };
@@ -384,11 +443,16 @@ const placeholderArtist = /^(artista desconocido|unknown artist|desconocido|vari
 export const unknownArtist = a => !norm(a) || placeholderArtist.test(norm(a));
 
 /**
- * Portada de otro disco del mismo artista (en YouTube Music o MusicBrainz), cuando la del disco de la canción no
+ * Portada de otro disco del mismo artista (en Apple, YouTube Music o MusicBrainz), cuando la del disco de la canción no
  * existe. Prefiere álbumes a singles. Devuelve {blob, id, title} o null.
  */
 export async function artistCover(artist) {
   if (unknownArtist(artist)) return null;
+  const res = await itunes({ term: artist, entity: 'album' });
+  for (const x of (res || []).filter(x => norm(x.artistName) === norm(artist) && x.artworkUrl100).sort((p, q2) => (q2.trackCount || 0) - (p.trackCount || 0)).slice(0, 3)) {
+    const blob = await appleImage(x.artworkUrl100);
+    if (blob) return { blob, id: `apple:${x.collectionId || x.collectionName}`, title: x.collectionName, from: 'apple' };
+  }
   const yt = await pipedSearch(artist, 'music_albums');
   for (const x of (yt || []).filter(x => norm(ytArtist(x.uploaderName)) === norm(artist)).slice(0, 3)) {
     const blob = await pipedImage(ytArt(x.thumbnail));
@@ -525,6 +589,75 @@ export async function titleOf({ title, artist, artists = [], album = '', trackNo
     if (t) return { title: t, from: 'musicbrainz' };
   }
   return res === undefined && account.user() && !apple.off ? undefined : null;
+}
+
+// --- Diagnóstico («Comprobar catálogos», modo desarrollador) ------------------
+/**
+ * Prueba cada fuente con una consulta real desde este dispositivo, sin caché ni cola, y dice si
+ * funciona y por qué no: [{name, ok, detail, ms}]. No cambia nada de la biblioteca.
+ */
+export async function diagnose() {
+  const out = [];
+  const run = async (name, fn) => {
+    const t0 = Date.now();
+    try { const r = await fn(); out.push({ name, ok: !!r.ok, detail: r.detail, ms: Date.now() - t0 }); }
+    catch (e) { out.push({ name, ok: false, detail: e?.name === 'AbortError' ? 'no ha respondido en 20 s' : (e?.message || 'error'), ms: Date.now() - t0 }); }
+  };
+  const timed = (fn) => { const ac = new AbortController(), t = setTimeout(() => ac.abort(), WAIT); return fn(ac.signal).finally(() => clearTimeout(t)); };
+  const proxy = async params => {
+    const r = await timed(signal => account.authFetch(`${ITUNES_FN}?${new URLSearchParams(params)}`, { signal }));
+    const isJson = /json/.test(r.headers.get('content-type') || '');
+    return { r, body: isJson ? await r.json().catch(() => null) : null };
+  };
+  const reason = (r, body) => (body?.error ? `${r.status}: ${String(body.error).slice(0, 140)}` : `respuesta ${r.status}`);
+  let art = '', rg = '';
+  const logged = !!account.user();
+  await run('Apple (búsqueda, a través de tu función)', async () => {
+    if (!logged) return { ok: false, detail: 'sin sesión: inicia sesión en Ajustes → Cuenta' };
+    const { r, body } = await proxy({ term: 'Rosalía Saoko', entity: 'song', country: country(), limit: '5' });
+    if (r.status === 404) return { ok: false, detail: 'la función «itunes» no está desplegada en tu proyecto (404)' };
+    if (!r.ok) return { ok: false, detail: reason(r, body) };
+    const list = Array.isArray(body?.results) ? body.results : [];
+    art = (list.find(x => APPLE_ART.test(x.artworkUrl100 || '')) || {}).artworkUrl100 || '';
+    return { ok: list.length > 0, detail: list.length ? `${list.length} resultados${art ? ', con carátula' : ', sin carátula (despliega la última versión de la función)'}` : 'Apple no devolvió nada' };
+  });
+  await run('Apple (carátula, a través de tu función)', async () => {
+    if (!logged) return { ok: false, detail: 'sin sesión' };
+    if (!art) return { ok: false, detail: 'no se puede probar: la búsqueda no dio ninguna carátula' };
+    const { r, body } = await proxy({ src: 'art', url: art });
+    if (!r.ok) return { ok: false, detail: reason(r, body) };
+    const blob = await r.blob();
+    return { ok: /^image\//.test(blob.type) && blob.size > 500, detail: `${blob.type}, ${Math.round(blob.size / 1024)} KB` };
+  });
+  const MBQ = 'releasegroup:"MOTOMAMI" AND artist:"ROSALÍA"';
+  await run('MusicBrainz (directo desde el navegador)', async () => {
+    const r = await timed(signal => fetch(`${MB}/release-group/?${new URLSearchParams({ query: MBQ, fmt: 'json', limit: '3' })}`, { headers: { Accept: 'application/json' }, signal }));
+    if (r.status === 503 || r.status === 429) return { ok: false, detail: `${r.status}: MusicBrainz rechaza al navegador (limita las consultas)` };
+    if (!r.ok) return { ok: false, detail: `respuesta ${r.status}` };
+    const body = await r.json();
+    rg = body?.['release-groups']?.[0]?.id || '';
+    return { ok: true, detail: `${body?.['release-groups']?.length || 0} discos` };
+  });
+  await run('MusicBrainz (a través de tu función)', async () => {
+    if (!logged) return { ok: false, detail: 'sin sesión' };
+    const { r, body } = await proxy({ src: 'mb', type: 'release-group', query: MBQ, limit: '3' });
+    if (!r.ok) return { ok: false, detail: r.status === 400 ? 'la función no admite MusicBrainz: despliega la última versión' : reason(r, body) };
+    rg ||= body?.['release-groups']?.[0]?.id || '';
+    return { ok: true, detail: `${body?.['release-groups']?.length || 0} discos` };
+  });
+  await run('Cover Art Archive (imagen)', async () => {
+    if (!rg) return { ok: false, detail: 'no se puede probar: MusicBrainz no dio ningún disco' };
+    const r = await timed(signal => fetch(`${CAA}/release-group/${encodeURIComponent(rg)}/front-250`, { signal }));
+    if (!r.ok) return { ok: false, detail: `respuesta ${r.status}` };
+    const blob = await r.blob();
+    return { ok: /^image\//.test(blob.type), detail: `${blob.type}, ${Math.round(blob.size / 1024)} KB` };
+  });
+  await run('YouTube Music (servidores de Piped)', async () => {
+    piped.offUntil = 0; piped.list = null; piped.bad.clear(); pipedCur = null;
+    const items = await pipedSearch('Rosalía Saoko', 'music_songs');
+    return items === undefined ? { ok: false, detail: 'ningún servidor público de Piped responde' } : { ok: true, detail: `${items.length} resultados` };
+  });
+  return out;
 }
 
 // Consultas a MusicBrainz en la misma cola (una por segundo), para el perfil de artistas y canciones.
