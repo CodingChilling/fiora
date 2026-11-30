@@ -34,15 +34,30 @@ const appleFetch = async (url, init) => {
   if (mode === 'notjson') return res('{ "results": [ ');
   return res(JSON.stringify({ resultCount: CATALOG.length, results: /despech/i.test(u.searchParams.get('term') || '') ? CATALOG : [] }));
 };
-const fetchFor = (url, init) => (String(url).startsWith('https://itunes.apple.com/') ? appleFetch(url, init) : String(url).startsWith(SB) ? fetch(url, init) : Promise.reject(new Error(`Salida no permitida en la prueba: ${url}`)));
+// MusicBrainz simulado: conoce «Canción Escondida» de Grupo Raro (con campos de más, que se quitan).
+let mbMode = 'ok';
+const mbFetch = async (url, init) => {
+  const u = new URL(url);
+  log.push({ url, host: u.host, path: u.pathname, params: Object.fromEntries(u.searchParams), headers: Object.fromEntries(new Headers(init?.headers || {})), redirect: init?.redirect, at: Date.now(), mb: true });
+  if (mbMode === 'limit') return new Response('', { status: 503 });
+  const q = u.searchParams.get('query') || '';
+  const known = /Canción Escondida/.test(q) && /Grupo Raro/.test(q);
+  const body = u.pathname.endsWith('/recording/')
+    ? { count: known ? 1 : 0, recordings: known ? [{ id: 'x', title: 'Canción Escondida', score: 100, length: 1234, 'artist-credit': [{ name: 'Grupo Raro', joinphrase: '', artist: { id: 'a', name: 'Grupo Raro', 'sort-name': 'Raro' } }],
+      releases: [{ id: 'r', title: 'Rarezas', date: '2001-10-02', status: 'Official', 'release-group': { id: '11111111-2222-3333-4444-555555555555', title: 'Rarezas', 'primary-type': 'Album', 'secondary-types': [] } }] }] : [] }
+    : { 'release-groups': /Rarezas/.test(q) ? [{ id: '11111111-2222-3333-4444-555555555555', title: 'Rarezas', score: 100, 'primary-type': 'Album', 'artist-credit': [{ name: 'Grupo Raro', artist: { name: 'Grupo Raro' } }], tags: [{ name: 'x' }] }, { id: 'no-es-un-mbid', title: 'Falso' }] : [] };
+  return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+};
+const fetchFor = (url, init) => (String(url).startsWith('https://itunes.apple.com/') ? appleFetch(url, init) : String(url).startsWith('https://musicbrainz.org/ws/2/') ? mbFetch(url, init) : String(url).startsWith(SB) ? fetch(url, init) : Promise.reject(new Error(`Salida no permitida en la prueba: ${url}`)));
 const fresh = (key = 'clave-publica') => { handler = createHandler({ supabaseUrl: SB, publicKey: key, allowedOrigins: ORIGINS }, { fetch: fetchFor }); };
 fresh();
 
 http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://${req.headers.host}`);
+  if (u.pathname === '/__mb') { mbMode = u.searchParams.get('mode') || 'ok'; res.writeHead(200); return res.end(mbMode); }
   if (u.pathname === '/__apple') { mode = u.searchParams.get('mode') || 'ok'; res.writeHead(200); return res.end(mode); }
   if (u.pathname === '/__log') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ log, stats: handler.stats })); }
-  if (u.pathname === '/__reset') { log = []; mode = 'ok'; fresh(u.searchParams.has('nokey') ? '' : 'clave-publica'); res.writeHead(200); return res.end('ok'); }
+  if (u.pathname === '/__reset') { log = []; mode = 'ok'; mbMode = 'ok'; fresh(u.searchParams.has('nokey') ? '' : 'clave-publica'); res.writeHead(200); return res.end('ok'); }
   const chunks = []; for await (const c of req) chunks.push(c);
   const request = new Request(`http://localhost:${PORT}${req.url}`, { method: req.method, headers: req.headers, body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? undefined : Buffer.concat(chunks) });
   const r = await handler(request);

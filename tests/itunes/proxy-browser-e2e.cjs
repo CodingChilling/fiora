@@ -17,6 +17,7 @@ const plog = async () => (await fetch(`${PROXY}/__log`)).json();
   await fetch(`${API}/__sql`, { method: 'POST', body: 'delete from public.itunes_usage' });
   const b = await chromium.launch();
   const errs = [], toProxy = [], direct = [], scripts = [];
+  let mbDirect = 'ok', mbDirectCalls = 0;
   const setup = async ctx => {
     await ctx.route(SB + '/**', async route => { try { await route.fulfill({ response: await route.fetch({ url: route.request().url().replace(SB, API) }) }); } catch { await route.abort('failed').catch(() => {}); } });
     // La Edge Function: se reenvía tal cual (cabeceras incluidas) al manejador real.
@@ -26,8 +27,12 @@ const plog = async () => (await fetch(`${PROXY}/__log`)).json();
       await route.fulfill({ response: await route.fetch({ url: `${PROXY}/${u.search}` }) });
     });
     await ctx.route(/itunes\.apple\.com|mzstatic\.com/, route => { direct.push(route.request().url()); route.abort('failed'); });
-    // MusicBrainz no conoce nada (contesta vacío); Piped y Cover Art Archive no se usan aquí.
-    await ctx.route('https://musicbrainz.org/**', route => route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"recordings":[],"release-groups":[]}' }));
+    // MusicBrainz directo: no conoce nada (contesta vacío) o, con mbDirect = 'limit', rechaza (503).
+    await ctx.route('https://musicbrainz.org/**', route => {
+      mbDirectCalls++;
+      if (mbDirect === 'limit') return route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': '*' }, body: '' });
+      route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"recordings":[],"release-groups":[]}' });
+    });
     await ctx.route(/piped|kavin\.rocks|coverartarchive/, route => route.abort('failed'));
   };
   const ctx = await b.newContext();
@@ -71,6 +76,18 @@ const plog = async () => (await fetch(`${PROXY}/__log`)).json();
   await page.evaluate(async () => (await import('./js/covers.js')).albumOf({ title: 'Otra más', artist: 'Distinta' }));
   check(toProxy.length === n1, '   Y durante el descanso no vuelve a preguntar');
 
+  // --- 3b. MusicBrainz rechaza al navegador (503): la búsqueda se repite a través de la función
+  mbDirect = 'limit';
+  await new Promise(r => setTimeout(r, 1500));
+  const r3b = await page.evaluate(async () => { const c = await import('./js/covers.js'); c.resetTrouble(); const a = await c.albumOf({ title: 'Canción Escondida', artist: 'Grupo Raro' }); return { a, t: c.troubles() }; });
+  L = await plog();
+  check(r3b.a?.album === 'Rarezas' && r3b.a.from === 'musicbrainz' && !r3b.t.some(x => /MusicBrainz/.test(x)), `3b. MusicBrainz rechaza al navegador y el álbum sale igualmente, a través de la función (${JSON.stringify(r3b.a)})`);
+  check(L.log.some(x => x.mb && /^Fiora\//.test(x.headers['user-agent'] || '')), '   La función hace la búsqueda identificándose como Fiora');
+  const directBefore = mbDirectCalls;
+  await page.evaluate(async () => (await import('./js/covers.js')).albumOf({ title: 'Canción Escondida', artist: 'Grupo Raro', album: 'Rarezas' }).catch(() => null));
+  check(mbDirectCalls === directBefore, '   Después, durante un rato, va directamente por la función (sin volver a chocar con el bloqueo)');
+
+  mbDirect = 'ok';
   // --- 4. Sin sesión no se usa (y el proxy no lo permitiría)
   const ctx2 = await b.newContext();
   await setup(ctx2);

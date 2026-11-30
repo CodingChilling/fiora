@@ -94,9 +94,33 @@ let firstMb = true;
 // Solo si sigue así se da por fallido.
 const MB_RETRIES = [5000, 15000, 30000];
 const mbPause = ms => { mbQueue = mbQueue.then(() => sleep(ms)); };
+// Si MusicBrainz rechaza al navegador (pide que cada app se identifique con su User-Agent, y un
+// navegador no puede), la búsqueda se repite a través de la Edge Function del proyecto, que sí se
+// identifica y sale desde otra IP. Tras un rechazo se sigue por ahí 10 minutos.
+const mbProxy = { until: 0, off: false };
+async function mbViaProxy(path) {
+  if (mbProxy.off || !account.user()) return undefined;
+  const m = /^(recording|release-group)\/\?(.*)$/.exec(path);
+  const p = m && new URLSearchParams(m[2]), query = p?.get('query');
+  if (!query) return undefined;
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), WAIT);
+  let r;
+  try { r = await account.authFetch(`${ITUNES_FN}?${new URLSearchParams({ src: 'mb', type: m[1], query, limit: p.get('limit') || '8' })}`, { signal: ac.signal }); }
+  catch { return undefined; }
+  finally { clearTimeout(timer); }
+  if (r.status === 404) { mbProxy.off = true; return undefined; }     // la función no está instalada
+  if (r.status === 400) { const b = await r.json().catch(() => null); if (/src|type/.test(b?.error || '')) mbProxy.off = true; return undefined; }   // versión antigua de la función
+  if (!r.ok) return undefined;
+  const body = await r.json().catch(() => null);
+  return body && typeof body === 'object' ? body : undefined;
+}
 async function mb(path) {
   for (let attempt = 0; ; attempt++) {
     if (firstMb) firstMb = false; else await mbSlot();
+    if (Date.now() < mbProxy.until) {
+      const via = await mbViaProxy(path);
+      if (via !== undefined) { trouble.delete('MusicBrainz'); return via; }
+    }
     let r, err = '';
     try { r = await get(`${MB}/${path}`, { headers: { Accept: 'application/json' } }); }
     catch (e) { err = e?.name === 'AbortError' ? 'MusicBrainz no responde. Inténtalo dentro de un rato' : navigator.onLine ? 'No se pudo contactar con MusicBrainz' : 'No hay conexión a internet'; }
@@ -106,6 +130,9 @@ async function mb(path) {
       if (mbGap > GAP && ++mbOk >= 30) { mbGap = Math.max(GAP, Math.round(mbGap * 0.75)); mbOk = 0; }
       return r.ok ? r.body : null;
     }
+    // Rechazado: se prueba enseguida a través de la función del proyecto.
+    const via = await mbViaProxy(path);
+    if (via !== undefined) { mbProxy.until = Date.now() + 10 * 60000; trouble.delete('MusicBrainz'); return via; }
     mbGap = Math.min(mbGap * 2, 4000); mbOk = 0;
     if (attempt < MB_RETRIES.length && navigator.onLine) { mbPause(MB_RETRIES[attempt]); continue; }
     trouble.set('MusicBrainz', /limitando/.test(err) ? 'limita las consultas' : 'no responde');

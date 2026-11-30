@@ -11,6 +11,9 @@
 //     proyecto (RPC itunes_take), que comprueba la sesión y lleva el límite de peticiones. A Apple no
 //     le llega ninguna cabecera de la petición original (ni credenciales de nada).
 //   · Caché en memoria y deduplicación de consultas iguales en curso.
+//   · También, con ?src=mb, búsquedas en MusicBrainz para cuando el navegador recibe 503: MusicBrainz
+//     pide que cada app se identifique con su User-Agent (un navegador no puede) y limita por IP. Solo
+//     búsquedas de «recording» y «release-group», una por segundo, y solo los campos que usa Fiora.
 
 export type Env = { supabaseUrl: string; publicKey: string; allowedOrigins: string[] };
 export type Deps = { fetch: typeof fetch; now?: () => number };
@@ -92,6 +95,67 @@ export function sanitize(data: unknown, limit = MAX_LIMIT): Item[] {
   return out;
 }
 
+// --- MusicBrainz -----------------------------------------------------------
+const MB_SEARCH = 'https://musicbrainz.org/ws/2/';
+const MB_TYPES = new Set(['recording', 'release-group']);
+const MB_PARAMS = new Set(['src', 'type', 'query', 'limit']);
+const MB_AGENT = 'Fiora/1.0 ( https://github.com/CodingChilling/fiora )';
+const MB_GAP = 1100;                    // MusicBrainz: como mucho una consulta por segundo
+const MB_MAX_WAIT = 8000;
+const MBID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export type MbQuery = { type: string; query: string; limit: number };
+
+export function parseMb(url: URL): MbQuery {
+  for (const k of url.searchParams.keys()) if (!MB_PARAMS.has(k)) throw new HttpError(400, `Parámetro no permitido: ${k.slice(0, 30)}`);
+  for (const k of MB_PARAMS) if (url.searchParams.getAll(k).length > 1) throw new HttpError(400, `Parámetro repetido: ${k}`);
+  const type = String(url.searchParams.get('type') || '');
+  if (!MB_TYPES.has(type)) throw new HttpError(400, 'type debe ser recording o release-group');
+  const query = String(url.searchParams.get('query') || '').normalize('NFC').trim();
+  if (!query || query.length > 300 || CONTROL.test(query)) throw new HttpError(400, 'Búsqueda vacía, demasiado larga o con caracteres no válidos');
+  const rawLimit = url.searchParams.get('limit');
+  const limit = rawLimit === null ? 8 : Number(rawLimit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 25) throw new HttpError(400, 'limit debe estar entre 1 y 25');
+  return { type, query, limit };
+}
+
+const mbType = (v: unknown) => (typeof v === 'string' && v.length <= 40 ? v : undefined);
+const mbCredit = (v: unknown) => (Array.isArray(v) ? v.slice(0, 10).map(c => {
+  const x = (c || {}) as Record<string, unknown>, a = (x.artist || {}) as Record<string, unknown>;
+  return { name: text(x.name), artist: { name: text(a.name) } };
+}).filter(c => c.name || c.artist.name) : []);
+const mbGroup = (v: unknown) => {
+  const g = (v || {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = { id: typeof g.id === 'string' && MBID.test(g.id) ? g.id : undefined, title: text(g.title), 'primary-type': mbType(g['primary-type']),
+    'secondary-types': Array.isArray(g['secondary-types']) ? g['secondary-types'].slice(0, 6).map(mbType).filter(Boolean) : [] };
+  for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+  return out;
+};
+const score = (v: unknown) => (typeof v === 'number' && v >= 0 && v <= 100 ? v : undefined);
+const mbDate = (v: unknown) => (typeof v === 'string' && /^\d{4}(-\d{2}(-\d{2})?)?$/.test(v) ? v : undefined);
+
+/** Solo los campos que usa Fiora, comprobados. */
+export function sanitizeMb(type: string, data: unknown) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new HttpError(502, 'MusicBrainz devolvió una respuesta inesperada');
+  const d = data as Record<string, unknown>;
+  if (type === 'release-group') {
+    const list = Array.isArray(d['release-groups']) ? d['release-groups'] : [];
+    return { 'release-groups': list.slice(0, 25).map(g => ({ ...mbGroup(g), score: score((g as Record<string, unknown>)?.score), 'artist-credit': mbCredit((g as Record<string, unknown>)?.['artist-credit']) })).filter(g => g.id && g.title) };
+  }
+  const list = Array.isArray(d.recordings) ? d.recordings : [];
+  return {
+    recordings: list.slice(0, 25).map(r => {
+      const x = (r || {}) as Record<string, unknown>;
+      return {
+        title: text(x.title), score: score(x.score), 'artist-credit': mbCredit(x['artist-credit']),
+        releases: (Array.isArray(x.releases) ? x.releases : []).slice(0, 25).map(rel => {
+          const y = (rel || {}) as Record<string, unknown>;
+          return { title: text(y.title), date: mbDate(y.date), 'artist-credit': mbCredit(y['artist-credit']), 'release-group': mbGroup(y['release-group']) };
+        }),
+      };
+    }).filter(r => r.title),
+  };
+}
+
 /** Lee el cuerpo con un tamaño máximo (una respuesta enorme no es de Apple o no la queremos). */
 async function readCapped(r: Response, max: number): Promise<string> {
   const reader = r.body?.getReader();
@@ -121,8 +185,10 @@ export function createHandler(env: Env, deps: Deps) {
   const allowed = new Set(env.allowedOrigins);
   const cache = new Map<string, { at: number; items: Item[] }>();
   const inflight = new Map<string, Promise<Item[]>>();
-  let appleRestUntil = 0;
-  const stats = { upstream: 0, cacheHits: 0, deduped: 0 };
+  let appleRestUntil = 0, mbNext = 0, mbRestUntil = 0;
+  const mbCache = new Map<string, { at: number; body: unknown }>();
+  const mbInflight = new Map<string, Promise<unknown>>();
+  const stats = { upstream: 0, cacheHits: 0, deduped: 0, mb: 0 };
 
   const cors = (origin: string): Record<string, string> => ({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin' });
   const json = (status: number, body: unknown, origin: string | null, extra: Record<string, string> = {}) =>
@@ -190,6 +256,50 @@ export function createHandler(env: Env, deps: Deps) {
     return sanitize(data, q.limit);
   }
 
+  /** Una búsqueda en MusicBrainz, a su ritmo (una por segundo) y con su User-Agent. */
+  async function askMb(q: MbQuery): Promise<unknown> {
+    const t = now();
+    if (t < mbRestUntil) throw new HttpError(503, 'MusicBrainz también limita al servidor: inténtalo dentro de un rato', Math.ceil((mbRestUntil - t) / 1000), 'mb');
+    const at = Math.max(t, mbNext);
+    if (at - t > MB_MAX_WAIT) throw new HttpError(503, 'Demasiadas búsquedas en MusicBrainz a la vez: espera un momento', Math.ceil((at - t) / 1000), 'mb');
+    mbNext = at + MB_GAP;
+    if (at > t) await new Promise(r => setTimeout(r, at - t));
+    stats.mb++;
+    const url = `${MB_SEARCH}${q.type}/?${new URLSearchParams({ query: q.query, fmt: 'json', limit: String(q.limit) })}`;
+    let r: Response;
+    try {
+      r = await withTimeout(UPSTREAM_WAIT, signal => deps.fetch(url, { method: 'GET', headers: { Accept: 'application/json', 'User-Agent': MB_AGENT }, redirect: 'error', credentials: 'omit', signal }));
+    } catch { throw new HttpError(504, 'MusicBrainz no ha respondido a tiempo', 10, 'mb'); }
+    if (r.status === 503 || r.status === 429) { mbRestUntil = now() + 5000; throw new HttpError(503, 'MusicBrainz también limita al servidor: inténtalo dentro de un rato', 5, 'mb'); }
+    if (!r.ok) throw new HttpError(502, `MusicBrainz respondió ${r.status}`, 10, 'mb');
+    const body = (await readCapped(r, MAX_BYTES)).trim();
+    if (!body.startsWith('{')) throw new HttpError(502, 'MusicBrainz no devolvió JSON', 10, 'mb');
+    let data: unknown;
+    try { data = JSON.parse(body); } catch { throw new HttpError(502, 'MusicBrainz no devolvió JSON válido', 10, 'mb'); }
+    return sanitizeMb(q.type, data);
+  }
+
+  async function handleMb(url: URL, jwt: string, clientKey: string, origin: string): Promise<Response> {
+    const q = parseMb(url);
+    // Cuenta contra el límite de la persona (no contra el de Apple).
+    await take(jwt, false, clientKey);
+    const key = `${q.type}|${q.limit}|${q.query.toLowerCase()}`;
+    const hit = mbCache.get(key);
+    let body: unknown;
+    if (hit && now() - hit.at < CACHE_TTL) { stats.cacheHits++; body = hit.body; }
+    else {
+      let p = mbInflight.get(key);
+      if (p) stats.deduped++;
+      else {
+        p = askMb(q).then(b => { mbCache.set(key, { at: now(), body: b }); while (mbCache.size > CACHE_MAX) mbCache.delete(mbCache.keys().next().value as string); return b; });
+        mbInflight.set(key, p);
+        p.finally(() => mbInflight.delete(key)).catch(() => {});
+      }
+      body = await p;
+    }
+    return json(200, body, origin, { 'Cache-Control': 'private, max-age=3600' });
+  }
+
   async function handle(req: Request): Promise<Response> {
     const origin = req.headers.get('Origin');
     if (!origin || !allowed.has(origin)) return json(403, { error: 'Origen no autorizado' }, null);
@@ -201,8 +311,13 @@ export function createHandler(env: Env, deps: Deps) {
     }
     if (req.method !== 'GET') return json(405, { error: 'Método no permitido' }, origin, { Allow: 'GET, OPTIONS' });
     try {
-      const q = parseQuery(new URL(req.url));
+      const url = new URL(req.url);
       const m = JWT.exec(req.headers.get('Authorization') || '');
+      if (url.searchParams.get('src') === 'mb') {
+        if (!m) throw new HttpError(401, 'Inicia sesión en Fiora para usar este servicio', 0, 'session');
+        return await handleMb(url, m[1], req.headers.get('apikey') || '', origin);
+      }
+      const q = parseQuery(url);
       if (!m) throw new HttpError(401, 'Inicia sesión en Fiora para usar la búsqueda de Apple', 0, 'session');
       const clientKey = req.headers.get('apikey') || '';
       const key = `${q.entity}|${q.country}|${q.limit}|${q.term.toLowerCase()}`;

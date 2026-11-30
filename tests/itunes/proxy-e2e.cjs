@@ -103,6 +103,31 @@ const sql = q => fetch(`${API}/__sql`, { method: 'POST', body: q }).then(r => r.
   const nk = await r.json();
   check(r.status === 500 && nk.code === 'key' && /FIORA_PUBLIC_KEY/.test(nk.error), `   Sin ninguna clave válida, lo dice claramente («${nk.error}»)`);
 
+  // --- 6c. MusicBrainz a través de la función (cuando al navegador lo rechaza)
+  await fetch(`${PROXY}/__reset`);
+  const MBQ = { src: 'mb', type: 'recording', query: 'recording:"Canción Escondida" AND artist:"Grupo Raro"', limit: '8' };
+  r = await ask(MBQ, { token: A });
+  const mbBody = await r.json();
+  L = await log();
+  const mbCall = L.log.find(x => x.mb) || {};
+  check(r.status === 200 && mbBody.recordings?.[0]?.releases?.[0]?.['release-group']?.title === 'Rarezas', '6c. MusicBrainz a través de la función: la grabación y su disco');
+  check(mbCall.host === 'musicbrainz.org' && mbCall.path === '/ws/2/recording/' && /^Fiora\/1\.0 /.test(mbCall.headers['user-agent'] || '') && JSON.stringify(Object.keys(mbCall.params).sort()) === '["fmt","limit","query"]', `   Se identifica como Fiora (User-Agent «${mbCall.headers['user-agent']}») y solo envía query, fmt y limit`);
+  const rec = mbBody.recordings[0];
+  check(!('id' in rec) && !('length' in rec) && !('sort-name' in rec['artist-credit'][0].artist) && !('status' in rec.releases[0]), '   Solo los campos que usa Fiora');
+  r = await ask({ ...MBQ, type: 'release-group', query: 'releasegroup:"Rarezas"' }, { token: A });
+  const rg = (await r.json())['release-groups'];
+  check(rg.length === 1 && rg[0].id === '11111111-2222-3333-4444-555555555555', '   Los identificadores que no son de MusicBrainz se descartan');
+  L = await log();
+  const mbAt = L.log.filter(x => x.mb).map(x => x.at);
+  check(mbAt.length === 2 && mbAt[1] - mbAt[0] >= 1000, `   Como mucho una consulta por segundo a MusicBrainz (${mbAt[1] - mbAt[0]} ms entre ellas)`);
+  const mbBad = [];
+  for (const p of [{ ...MBQ, type: 'artist' }, { ...MBQ, type: 'release' }, { ...MBQ, path: '../x' }, { ...MBQ, query: '' }, { ...MBQ, limit: '100' }, { ...MBQ, url: 'https://x' }]) mbBad.push((await ask(p, { token: A })).status);
+  check(mbBad.every(x => x === 400), `   Otros tipos, parámetros o rutas: 400 (${mbBad.join(', ')})`);
+  check((await ask(MBQ)).status === 401, '   Sin sesión: 401');
+  await fetch(`${PROXY}/__mb?mode=limit`);
+  r = await ask({ ...MBQ, query: 'recording:"Otra"' }, { token: A });
+  check(r.status === 503 && (await r.json()).code === 'mb', '   Si MusicBrainz también limita a la función: 503 con su causa');
+
   // --- 7. Límites (en la base de datos, por persona y en total)
   await reset(); await sql('delete from public.itunes_usage');
   while (new Date().getSeconds() > 35) await sleep(1000);         // que la prueba no cruce el cambio de minuto
