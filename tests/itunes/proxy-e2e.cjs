@@ -51,6 +51,7 @@ const sql = q => fetch(`${API}/__sql`, { method: 'POST', body: q }).then(r => r.
   const fake = await ask(Q, { token: 'eyJhbGciOiJub25lIn0.inventado.firma' });
   check(noAuth.status === 401 && badAuth.status === 401 && fake.status === 401, `3. Sin sesión, con un token mal formado o con uno falso: 401 (${noAuth.status}, ${badAuth.status}, ${fake.status})`);
   check(noAuth.headers.get('access-control-allow-origin') === ORIGIN, '   Los errores llevan CORS para el origen de Fiora (la app puede leerlos)');
+  check((await fake.json()).code === 'session', '   Con un token falso, el error dice que es la sesión (code: session)');
   check((await log()).log.length === 0, '   Tampoco llegan a Apple');
 
   // --- 4. Consulta correcta: solo JSON saneado, y a Apple no le llega nada de la petición original
@@ -93,6 +94,14 @@ const sql = q => fetch(`${API}/__sql`, { method: 'POST', body: q }).then(r => r.
   await apple('ok');
   r = await ask({ ...Q, term: 'otra búsqueda' }, { token: A });
   check(r.status === 503 && (await log()).log.length === 1, '   Durante ese minuto no se le vuelve a preguntar a Apple');
+
+  // --- 6b. Proyectos con claves nuevas: sin clave pública en la función, se usa la que envía Fiora
+  await fetch(`${PROXY}/__reset?nokey=1`);
+  r = await ask({ ...Q, term: 'con clave del navegador' }, { token: A, headers: { apikey: 'sb_publishable_prueba_1234567890' } });
+  check(r.status === 200, '6b. Sin clave pública configurada, usa la clave sb_publishable_ que envía Fiora');
+  r = await ask({ ...Q, term: 'sin ninguna clave' }, { token: A, headers: { apikey: 'no-es-una-clave' } });
+  const nk = await r.json();
+  check(r.status === 500 && nk.code === 'key' && /FIORA_PUBLIC_KEY/.test(nk.error), `   Sin ninguna clave válida, lo dice claramente («${nk.error}»)`);
 
   // --- 7. Límites (en la base de datos, por persona y en total)
   await reset(); await sql('delete from public.itunes_usage');

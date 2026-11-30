@@ -160,10 +160,12 @@ async function itunesNow(q, key) {
   finally { clearTimeout(timer); }
   const retry = +r.headers.get('Retry-After') || 0;
   if (r.status === 404) { apple.off = 'el proxy de Apple no está instalado en el proyecto de Supabase'; trouble.set('Apple', apple.off); return undefined; }
-  if (r.status === 401) { appleFailed('inicia sesión para usarlo'); return undefined; }
-  if (r.status === 429 || r.status === 503) { appleFailed('limita las consultas', retry); return undefined; }
-  if (!r.ok) { appleFailed(`el proxy respondió ${r.status}`, retry); return undefined; }
   const body = await r.json().catch(() => null);
+  // El proxy dice el motivo exacto (sesión, clave, SQL, Apple…): se enseña tal cual en el aviso final.
+  const why = typeof body?.error === 'string' ? body.error.replace(/[<>]/g, '').slice(0, 160) : '';
+  if (r.status === 401) { appleFailed(why || 'inicia sesión para usarlo'); return undefined; }
+  if (r.status === 429) { appleFailed(why || 'limita las consultas', retry); return undefined; }
+  if (!r.ok) { appleFailed(why || `el proxy respondió ${r.status}`, retry); return undefined; }
   if (!Array.isArray(body?.results)) { appleFailed('respuesta no válida'); return undefined; }
   // Solo los campos que se usan, y como texto o número: lo que llega no se ejecuta ni se pinta como HTML.
   const str = v => (typeof v === 'string' ? v.slice(0, 300) : undefined), num = v => (Number.isInteger(v) ? v : undefined);

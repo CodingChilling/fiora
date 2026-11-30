@@ -37,9 +37,11 @@ export type Item = {
 };
 
 class HttpError extends Error {
-  status: number; retry: number;
-  constructor(status: number, message: string, retry = 0) { super(message); this.status = status; this.retry = retry; }
+  status: number; retry: number; code: string;
+  constructor(status: number, message: string, retry = 0, code = '') { super(message); this.status = status; this.retry = retry; this.code = code; }
 }
+// La clave pública que el navegador ya envía (la misma que está en el código de Fiora).
+const PUBLISHABLE = /^sb_publishable_[A-Za-z0-9_-]{10,100}$/;
 
 /** Valida los parámetros. Cualquier parámetro desconocido (p. ej. «callback») se rechaza. */
 export function parseQuery(url: URL): Query {
@@ -132,23 +134,39 @@ export function createHandler(env: Env, deps: Deps) {
       },
     });
 
-  /** Pide a la base de datos del proyecto, con el token del usuario, permiso para una petición. */
-  async function take(jwt: string, upstream: boolean) {
-    let r: Response;
-    try {
-      r = await withTimeout(RPC_WAIT, signal => deps.fetch(`${env.supabaseUrl}/rest/v1/rpc/itunes_take`, {
-        method: 'POST', signal, redirect: 'error',
-        headers: { apikey: env.publicKey, Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p_upstream: upstream }),
-      }));
-    } catch { throw new HttpError(503, 'No se pudo comprobar el límite de peticiones', 10); }
-    if (r.status === 401 || r.status === 403) throw new HttpError(401, 'Inicia sesión en Fiora para usar la búsqueda de Apple');
-    if (!r.ok) throw new HttpError(503, 'No se pudo comprobar el límite de peticiones', 10);
+  /**
+   * Pide a la base de datos del proyecto, con el token del usuario, permiso para una petición.
+   * Clave pública: la configurada en la función y, si falla o no hay, la que envía el navegador
+   * (en los proyectos con claves nuevas, la antigua «anon» puede no existir).
+   */
+  async function take(jwt: string, upstream: boolean, clientKey: string) {
+    const keys = [...new Set([env.publicKey, PUBLISHABLE.test(clientKey) ? clientKey : ''].filter(Boolean))];
+    if (!keys.length) throw new HttpError(500, 'La función no tiene la clave pública del proyecto: añade el secreto FIORA_PUBLIC_KEY', 0, 'key');
+    let r: Response | null = null, detail = '';
+    for (const key of keys) {
+      try {
+        r = await withTimeout(RPC_WAIT, signal => deps.fetch(`${env.supabaseUrl}/rest/v1/rpc/itunes_take`, {
+          method: 'POST', signal, redirect: 'error',
+          headers: { apikey: key, Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ p_upstream: upstream }),
+        }));
+      } catch { throw new HttpError(503, 'La función no pudo contactar con la base de datos del proyecto', 10, 'db'); }
+      if (r.status !== 401) break;
+      detail = String(((await r.clone().json().catch(() => null)) as { message?: string } | null)?.message || '');
+      if (/jwt|token|expired|signature/i.test(detail)) break;      // el problema es la sesión, no la clave
+    }
+    if (!r) throw new HttpError(503, 'La función no pudo contactar con la base de datos del proyecto', 10, 'db');
+    if (r.status === 401 || r.status === 403) {
+      if (/jwt|token|expired|signature/i.test(detail) || r.status === 403) throw new HttpError(401, 'Tu sesión no es válida o ha caducado: vuelve a iniciar sesión en Fiora', 0, 'session');
+      throw new HttpError(500, `La base de datos no acepta la clave pública de la función (${detail.slice(0, 80) || 401}): añade el secreto FIORA_PUBLIC_KEY con tu clave sb_publishable_…`, 0, 'key');
+    }
+    if (r.status === 404) throw new HttpError(500, 'Falta el SQL del límite (función itunes_take) en la base de datos', 0, 'sql');
+    if (!r.ok) throw new HttpError(503, `La base de datos respondió ${r.status} al comprobar el límite`, 10, 'db');
     const v = await r.json().catch(() => null) as { ok?: boolean; reason?: string; retry?: number } | null;
     if (v?.ok === true) return;
-    if (v?.reason === 'auth') throw new HttpError(401, 'Inicia sesión en Fiora para usar la búsqueda de Apple');
+    if (v?.reason === 'auth') throw new HttpError(401, 'Inicia sesión en Fiora para usar la búsqueda de Apple', 0, 'session');
     const retry = Math.max(1, Math.min(86400, Number(v?.retry) || 60));
-    throw new HttpError(429, v?.reason === 'global' ? 'Apple admite pocas consultas por minuto: espera un momento' : 'Has hecho demasiadas búsquedas seguidas: espera un momento', retry);
+    throw new HttpError(429, v?.reason === 'global' ? 'Apple admite pocas consultas por minuto: espera un momento' : 'Has hecho demasiadas búsquedas seguidas: espera un momento', retry, 'limit');
   }
 
   async function askApple(q: Query): Promise<Item[]> {
@@ -158,12 +176,12 @@ export function createHandler(env: Env, deps: Deps) {
     try {
       // Petición nueva: ninguna cabecera, cookie ni credencial de la petición original llega a Apple.
       r = await withTimeout(UPSTREAM_WAIT, signal => deps.fetch(url, { method: 'GET', headers: { Accept: 'application/json' }, redirect: 'error', credentials: 'omit', signal }));
-    } catch { throw new HttpError(504, 'Apple no ha respondido a tiempo', 30); }
+    } catch { throw new HttpError(504, 'Apple no ha respondido a tiempo (o no deja conectar desde el servidor de Supabase)', 30, 'apple'); }
     if (r.status === 403 || r.status === 429) {
       appleRestUntil = now() + APPLE_COOLDOWN;
-      throw new HttpError(503, 'Apple está limitando las consultas', APPLE_COOLDOWN / 1000);
+      throw new HttpError(503, `Apple rechaza las consultas desde el servidor (${r.status})`, APPLE_COOLDOWN / 1000, 'apple');
     }
-    if (!r.ok) throw new HttpError(502, `Apple respondió ${r.status}`, 30);
+    if (!r.ok) throw new HttpError(502, `Apple respondió ${r.status}`, 30, 'apple');
     const body = (await readCapped(r, MAX_BYTES)).trim();
     // Solo JSON: nada envuelto en una función (JSONP) ni otro contenido.
     if (!body.startsWith('{')) throw new HttpError(502, 'Apple no devolvió JSON');
@@ -185,7 +203,8 @@ export function createHandler(env: Env, deps: Deps) {
     try {
       const q = parseQuery(new URL(req.url));
       const m = JWT.exec(req.headers.get('Authorization') || '');
-      if (!m) throw new HttpError(401, 'Inicia sesión en Fiora para usar la búsqueda de Apple');
+      if (!m) throw new HttpError(401, 'Inicia sesión en Fiora para usar la búsqueda de Apple', 0, 'session');
+      const clientKey = req.headers.get('apikey') || '';
       const key = `${q.entity}|${q.country}|${q.limit}|${q.term.toLowerCase()}`;
       const hit = cache.get(key);
       const fresh = hit && now() - hit.at < CACHE_TTL ? hit : null;
@@ -195,7 +214,7 @@ export function createHandler(env: Env, deps: Deps) {
       // lleguen a la vez la comparten en lugar de lanzar otra.
       const lead = async (): Promise<Item[]> => {
         const p = (async () => {
-          await take(m[1], true);
+          await take(m[1], true, clientKey);
           if (now() < appleRestUntil) throw new HttpError(503, 'Apple está limitando las consultas', Math.ceil((appleRestUntil - now()) / 1000));
           const got = await askApple(q);
           cache.set(key, { at: now(), items: got });
@@ -208,7 +227,7 @@ export function createHandler(env: Env, deps: Deps) {
       let items: Item[];
       if (fresh || shared) {
         // Lo que ya está en caché o en curso no cuenta contra el límite de Apple (sí contra el del usuario).
-        await take(m[1], false);
+        await take(m[1], false, clientKey);
         if (fresh) { stats.cacheHits++; items = fresh.items; }
         else {
           stats.deduped++;
@@ -219,7 +238,7 @@ export function createHandler(env: Env, deps: Deps) {
       return json(200, { results: items }, origin, { 'Cache-Control': 'private, max-age=3600' });
     } catch (e) {
       const err = e instanceof HttpError ? e : new HttpError(500, 'Error interno');
-      return json(err.status, { error: err.message }, origin, err.retry ? { 'Retry-After': String(err.retry), 'Access-Control-Expose-Headers': 'Retry-After' } : {});
+      return json(err.status, { error: err.message, code: err.code || undefined }, origin, err.retry ? { 'Retry-After': String(err.retry), 'Access-Control-Expose-Headers': 'Retry-After' } : {});
     }
   }
   return Object.assign(handle, { stats });

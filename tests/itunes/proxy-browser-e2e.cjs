@@ -66,7 +66,7 @@ const plog = async () => (await fetch(`${PROXY}/__log`)).json();
   await fetch(`${API}/__sql`, { method: 'POST', body: "update public.itunes_usage set hits = 18 where bucket = 'global:m'" });
   const r3 = await page.evaluate(async () => { const c = await import('./js/covers.js'); c.resetTrouble(); const a = await c.albumOf({ title: 'Otra', artist: 'Distinta' }); return { a, t: c.troubles() }; });
   L = await plog();
-  check(r3.a === null && r3.t.some(x => /Apple \(limita las consultas\)/.test(x)) && !L.log.some(x => /Distinta/.test(x.params.term)), `3. Cupo de Apple agotado (18/min): el proxy no consulta a Apple y Fiora lo explica (${r3.t.join(', ')})`);
+  check(r3.a === null && r3.t.some(x => /Apple \(Apple admite pocas consultas por minuto/.test(x)) && !L.log.some(x => /Distinta/.test(x.params.term)), `3. Cupo de Apple agotado (18/min): el proxy no consulta a Apple y Fiora lo explica (${r3.t.join(', ')})`);
   const n1 = toProxy.length;
   await page.evaluate(async () => (await import('./js/covers.js')).albumOf({ title: 'Otra más', artist: 'Distinta' }));
   check(toProxy.length === n1, '   Y durante el descanso no vuelve a preguntar');

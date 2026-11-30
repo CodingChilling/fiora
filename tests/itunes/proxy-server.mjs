@@ -4,7 +4,7 @@
 // Arranque: node --experimental-strip-types proxy-server.mjs   (puerto 8772)
 //   /__apple?mode=ok|delay|slow|limit|html|jsonp|huge|notjson|error   cómo contesta el Apple simulado
 //   /__log      peticiones que han llegado al Apple simulado (URL y cabeceras)
-//   /__reset    vacía el registro y crea un manejador nuevo (caché vacía)
+//   /__reset    vacía el registro y crea un manejador nuevo (caché vacía); ?nokey: sin clave pública configurada
 import http from 'node:http';
 import { createHandler } from '../../supabase/functions/itunes/core.ts';
 
@@ -35,14 +35,14 @@ const appleFetch = async (url, init) => {
   return res(JSON.stringify({ resultCount: CATALOG.length, results: /despech/i.test(u.searchParams.get('term') || '') ? CATALOG : [] }));
 };
 const fetchFor = (url, init) => (String(url).startsWith('https://itunes.apple.com/') ? appleFetch(url, init) : String(url).startsWith(SB) ? fetch(url, init) : Promise.reject(new Error(`Salida no permitida en la prueba: ${url}`)));
-const fresh = () => { handler = createHandler({ supabaseUrl: SB, publicKey: 'clave-publica', allowedOrigins: ORIGINS }, { fetch: fetchFor }); };
+const fresh = (key = 'clave-publica') => { handler = createHandler({ supabaseUrl: SB, publicKey: key, allowedOrigins: ORIGINS }, { fetch: fetchFor }); };
 fresh();
 
 http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://${req.headers.host}`);
   if (u.pathname === '/__apple') { mode = u.searchParams.get('mode') || 'ok'; res.writeHead(200); return res.end(mode); }
   if (u.pathname === '/__log') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ log, stats: handler.stats })); }
-  if (u.pathname === '/__reset') { log = []; mode = 'ok'; fresh(); res.writeHead(200); return res.end('ok'); }
+  if (u.pathname === '/__reset') { log = []; mode = 'ok'; fresh(u.searchParams.has('nokey') ? '' : 'clave-publica'); res.writeHead(200); return res.end('ok'); }
   const chunks = []; for await (const c of req) chunks.push(c);
   const request = new Request(`http://localhost:${PORT}${req.url}`, { method: req.method, headers: req.headers, body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? undefined : Buffer.concat(chunks) });
   const r = await handler(request);

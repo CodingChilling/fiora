@@ -184,7 +184,9 @@ Con el modo activado, el menú ⋯ de cada canción tiene «Editar metadatos».
        ```bash
        supabase secrets set FIORA_ORIGINS=https://TU-USUARIO.github.io --project-ref TU-PROYECTO
        ```
-       Si tu proyecto usa la clave pública nueva (`sb_publishable_…`), añade también `FIORA_PUBLIC_KEY` con ella. La clave `service_role` no se usa.
+       La función toma la clave pública que pone Supabase (`SUPABASE_PUBLISHABLE_KEYS` en los proyectos con claves nuevas, o `SUPABASE_ANON_KEY` en los antiguos) y, si no vale, la `sb_publishable_…` que envía Fiora. Solo si aun así falla, añade el secreto `FIORA_PUBLIC_KEY` con tu clave `sb_publishable_…`. La clave `service_role` / secreta no se usa.
+
+    Si algo falla, el aviso final de Fiora dice el motivo exacto que da la función: sesión, clave pública, falta el SQL, Apple no contesta…
 
     Si la función no está desplegada, Fiora lo dice en el aviso final («el proxy de Apple no está instalado…») y sigue con MusicBrainz y YouTube Music.
 - **Si un catálogo falla o limita las consultas**: Apple, MusicBrainz y los servidores de Piped, cuando reciben muchas consultas seguidas, a veces contestan sin las cabeceras que el navegador necesita, y eso parece un fallo de red. Fiora no los apaga hasta recargar la app: el que falla descansa un rato (1, 2, 4… hasta 10 minutos) y se vuelve a probar, mientras se sigue con los demás. MusicBrainz se reintenta con espera (5, 15 y 30 s) y, desde entonces, Fiora le pregunta más despacio (hasta una consulta cada 4 s), recuperando el ritmo poco a poco. El aviso final dice qué catálogo no respondió bien y por qué. Además, si la clave de IA no se puede usar, títulos, álbumes y portadas se buscan igualmente en los catálogos: solo se salta la parte de la IA.
