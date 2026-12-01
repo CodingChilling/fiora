@@ -362,6 +362,11 @@ table.data td:last-child { text-align: right; color: var(--muted); white-space: 
 .dup-head b { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dup-head small { order: 3; flex-basis: 100%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dup-head .chip { background: var(--surface-2); padding: 5px 10px; font-size: 12px; }
+.dup-head .chip.danger { color: var(--danger, #d04a4a); }
+.tfix.dupx .tfix-t small { overflow-wrap: anywhere; }
+.tfix.dupx .dupx-keep { color: var(--text); }
+.tfix.dupx .dupx-gone { color: var(--danger, #d04a4a); }
+.tfix.dupx:has(input:not(:checked)) .dupx-gone { color: var(--muted); text-decoration: line-through; }
 .dup-group .row .chip { background: var(--surface-2); padding: 5px 10px; font-size: 12px; flex: none; }
 .keep-tag { flex: none; font-size: 12px; font-weight: 600; color: var(--accent); padding: 0 4px; }
 .dup-group .row-text small { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

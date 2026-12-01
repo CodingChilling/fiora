@@ -2514,6 +2514,10 @@ async function writeFiles(list, { stop = () => false, showTitle = false } = {}) 
 const dupKeep = {};   // copia elegida a mano en cada grupo: clave -> id
 let dupScan = false;
 
+/** Se puede quitar esta copia: si está en la nube, con permiso para borrarla; si no, siempre (solo es de este dispositivo). */
+const removableCopy = t => !t.cloudName || cloud.canDeleteTrack(t);
+/** Copias que sobran de un grupo: todas menos la preferida (la primera), si se pueden quitar. */
+const extraCopies = g => g.tracks.slice(1).filter(removableCopy);
 /** Compara solo archivos distintos y del mismo tamaño, con al menos uno que se pueda borrar. */
 function duplicateCandidates(groups) {
   const candidates = [];
@@ -2538,13 +2542,64 @@ function viewDuplicates() {
   const back = ignored ? `<p class="muted" style="margin-top:18px">${plural(ignored, 'grupo marcado', 'grupos marcados')} como «no son repetidas». <button class="chip" data-act="dup-unignore">Volver a revisarlos</button></p>` : '';
   if (!groups.length) return show(`<div class="head"><h1>Canciones repetidas</h1></div>${empty('heart', 'No hay posibles repetidas', 'La lista agrupa canciones con el mismo título y artistas.', `<a class="btn" href="#/ajustes/desarrollador">Volver a Ajustes</a>`)}${back}`);
   const canCompare = duplicateCandidates(groups).length > 0;
+  const extra = groups.reduce((n, g) => n + extraCopies(g).length, 0);
   show(`<div class="head"><h1>Canciones repetidas</h1></div>
-    <div class="panel"><p style="margin-top:0">${plural(groups.length, 'grupo para revisar', 'grupos para revisar')}. El título y los artistas pueden coincidir en grabaciones distintas. Para borrar en bloque, Fiora lee los archivos del mismo tamaño y solo propone copias idénticas que tienes permiso para borrar.</p>
-      <p>La copia que se conserve recibe las playlists, los «me gusta» y las escuchas. Toca «Preferir» para elegir cuál conservar si coinciden.</p>
-      ${canCompare ? `<div class="actions"><button class="btn" data-act="dup-auto" ${dupScan ? 'disabled' : ''}>${icon('sync')}Comprobar copias</button></div>` : '<p>Ahora mismo no hay archivos del mismo tamaño que se puedan comprobar y borrar en bloque.</p>'}</div>
-    ${groups.map(g => `<section class="dup-group"><div class="dup-head"><b>${esc(g.tracks[0].title)}</b><small>${esc(artistsOf(g.tracks[0]).join(', '))} · ${g.tracks.length} canciones</small>
-      <button class="chip" data-act="dup-ignore" data-key="${esc(g.key)}">No son repetidas</button></div>${rows(g.tracks, { dup: g.key })}</section>`).join('')}
+    <div class="panel"><p style="margin-top:0">${plural(groups.length, 'grupo para revisar', 'grupos para revisar')}. En cada grupo se conserva la «Preferida» (toca «Preferir» en otra para cambiarla) y recibe las playlists, los «me gusta» y las escuchas de las que se borran.</p>
+      <p>El título y los artistas pueden coincidir en grabaciones distintas (un directo, un remix…): antes de borrar verás la lista y podrás desmarcar esos grupos, o marcarlos como «No son repetidas».</p>
+      <div class="actions">${extra ? `<button class="btn danger" data-act="dup-delete-all">${icon('trash')}Borrar ${plural(extra, 'copia sobrante', 'copias sobrantes')}</button>` : ''}
+        ${canCompare ? `<button class="btn" data-act="dup-auto" ${dupScan ? 'disabled' : ''}>${icon('sync')}Borrar solo las copias idénticas</button>` : ''}</div>
+      ${extra ? '' : '<p class="muted">No hay copias que puedas borrar desde este dispositivo (las que están en la nube necesitan permiso de borrado en su bucket).</p>'}</div>
+    ${groups.map(g => { const n = extraCopies(g).length; return `<section class="dup-group"><div class="dup-head"><b>${esc(g.tracks[0].title)}</b><small>${esc(artistsOf(g.tracks[0]).join(', '))} · ${g.tracks.length} canciones</small>
+      ${n ? `<button class="chip danger" data-act="dup-delete-group" data-key="${esc(g.key)}">Borrar ${n === 1 ? 'la otra' : `las otras ${n}`}</button>` : ''}
+      <button class="chip" data-act="dup-ignore" data-key="${esc(g.key)}">No son repetidas</button></div>${rows(g.tracks, { dup: g.key })}</section>`; }).join('')}
     ${back}`);
+}
+
+/**
+ * Lista de grupos antes de borrar las copias sobrantes: qué se conserva y qué se borra en cada uno, con
+ * una casilla por grupo para dejar fuera los que en realidad son grabaciones distintas. Devuelve los
+ * grupos elegidos o null.
+ */
+function reviewDuplicateGroups(groups) {
+  return new Promise(resolve => {
+    let result = null;
+    const rowsHtml = groups.map((g, i) => {
+      const keep = g.tracks[0], gone = extraCopies(g);
+      return `<label class="tfix dupx"><input type="checkbox" name="g" value="${i}" checked>
+        <span class="tfix-t"><b>${esc(keep.title)}</b><small>${esc(artistsOf(keep).join(', '))}</small>
+        <small class="dupx-keep">Se conserva: ${copyInfo(keep)}</small>
+        ${gone.map(t => `<small class="dupx-gone">Se borra: ${copyInfo(t)}</small>`).join('')}</span></label>`;
+    }).join('');
+    const total = groups.reduce((n, g) => n + extraCopies(g).length, 0);
+    openSheet(`<form class="dlg tfix-dlg" method="dialog"><h3>Borrar copias sobrantes</h3>
+      <p>En cada grupo se conserva una copia y se borran las demás (de tu biblioteca, de este dispositivo y, si están en la nube, de su bucket, para todos tus dispositivos). Desmarca los grupos que no sean la misma grabación. No se puede deshacer.</p>
+      ${groups.length > 1 ? '<div class="actions tfix-all"><button type="button" class="btn ghost sm" data-all="1">Marcar todos</button><button type="button" class="btn ghost sm" data-all="0">Desmarcar todos</button></div>' : ''}
+      <div class="tfix-list">${rowsHtml}</div>
+      <div class="actions"><button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn danger" data-apply>Borrar ${plural(total, 'copia', 'copias')}</button></div></form>`,
+    e => {
+      const all = e.target.closest('[data-all]');
+      if (all) { for (const c of form.querySelectorAll('[name=g]')) c.checked = all.dataset.all === '1'; count(); }
+      else if (e.target.closest('[data-x]')) sheet.close();
+    });
+    const form = $('form', sheet), btn = $('[data-apply]', form);
+    const count = () => {
+      const n = [...form.querySelectorAll('[name=g]:checked')].reduce((k, c) => k + extraCopies(groups[+c.value]).length, 0);
+      btn.textContent = n ? `Borrar ${plural(n, 'copia', 'copias')}` : 'Borrar';
+      btn.disabled = !n;
+    };
+    form.addEventListener('change', count);
+    form.onsubmit = () => { result = [...form.querySelectorAll('[name=g]:checked')].map(c => groups[+c.value]); };
+    sheet.addEventListener('close', () => resolve(result), { once: true });
+  });
+}
+/** Borra las copias sobrantes de los grupos dados, pasando lo suyo a la copia que se conserva. */
+async function deleteExtraCopies(groups) {
+  const list = [], keepOf = new Map();
+  for (const g of groups) {
+    const keep = g.tracks[0];
+    for (const t of extraCopies(g)) { list.push(t); keepOf.set(t.id, { keepId: keep.id, loose: true }); }
+  }
+  if (list.length) await deleteForever(list, keepOf);
 }
 
 /**
@@ -2560,7 +2615,13 @@ async function deleteForever(list, keepOf = null) {
     try {
       const plan = keepOf?.get(t.id);
       let keep, etag = '';
-      if (plan) {
+      if (plan?.loose) {
+        // Copia repetida elegida a mano (no tiene por qué ser idéntica): se borra y lo suyo pasa a la que se conserva.
+        t = S.tracks.get(t.id) || t;
+        keep = S.tracks.get(plan.keepId);
+        if (!S.tracks.has(t.id) || !keep || keep.id === t.id) throw new Error('la copia o la que se conserva ya no está');
+        if (!removableCopy(t)) throw new Error('ya no tienes permiso para borrarla');
+      } else if (plan) {
         t = S.tracks.get(t.id) || t;
         keep = S.tracks.get(plan.keepId);
         if (!S.tracks.has(t.id) || !keep || cloud.duplicateFileKey(t) !== plan.file || cloud.duplicateFileKey(keep) !== plan.keepFile || !cloud.canDeleteTrack(t, { ifUnchanged: true })) throw new Error('la copia o su permiso de borrado ha cambiado');
@@ -2793,6 +2854,20 @@ const ACTIONS = {
     S.settings.dupIgnore = [];
     await saveKV('settings', false);
     refresh();
+  },
+  async 'dup-delete-all'() {
+    if (!devOn()) return;
+    const groups = lib.findDuplicates(dupKeep).filter(g => extraCopies(g).length);
+    if (!groups.length) return;
+    const chosen = await reviewDuplicateGroups(groups);
+    if (chosen?.length) await deleteExtraCopies(chosen);
+  },
+  async 'dup-delete-group'(el) {
+    if (!devOn()) return;
+    const g = lib.findDuplicates(dupKeep).find(x => x.key === el.dataset.key);
+    if (!g || !extraCopies(g).length) return;
+    const chosen = await reviewDuplicateGroups([g]);
+    if (chosen?.length) await deleteExtraCopies(chosen);
   },
   async 'dup-auto'() {
     if (!devOn() || dupScan) return;
