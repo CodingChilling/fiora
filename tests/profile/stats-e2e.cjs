@@ -109,7 +109,7 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
   const months = await A.$$eval('[data-recap-month] option', o => o.map(x => x.value));
   const rec = await A.evaluate(async m => { const X = await import('./js/stats-extra.js'), st = await import('./js/store.js'), h = await import('./js/habits.js'); return X.monthRecap(st.S.hist.days, h.H.days, m); }, months[0]);
   const cards = await A.$$eval('.recap-card', c => c.map(x => x.innerText));
-  check(months.length >= 10 && cards.length >= 4 && cards[0].includes(`${rec.days} días de ${rec.daysInMonth}`) && cards[0].includes(`${rec.plays} canciones`), `Resumen del mes: ${cards.length} tarjetas con los datos del mes (${rec.days} días, ${rec.plays} canciones)`);
+  check(months.length >= 10 && cards.length >= 4 && cards[0].includes(`${rec.days} ${rec.days === 1 ? 'día' : 'días'} de ${rec.daysInMonth}`) && cards[0].includes(`${rec.plays} ${rec.plays === 1 ? 'canción' : 'canciones'}`), `Resumen del mes: ${cards.length} tarjetas con los datos del mes (${rec.days} días, ${rec.plays} canciones)`);
   check(cards.some(c => /de siempre/i.test(c) && /no se guardan por mes/.test(c)), 'Dice claramente qué dato es «de siempre» y no del mes');
   const sc = await A.$eval('.recap-cards', e => [e.scrollWidth > e.clientWidth, getComputedStyle(e).scrollSnapType]);
   check(sc[0] && /x/.test(sc[1]), 'Las tarjetas se deslizan en horizontal');
