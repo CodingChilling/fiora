@@ -6,7 +6,7 @@
 | `shared-pl-e2e.cjs` | Playlists compartidas de punta a punta con tres cuentas (Pablo crea el bucket; Ana puede editar; Bea solo ver): grupo creado solo, nombres, diálogo de compartir, «Compartidas contigo», lo que puede y no puede hacer cada una (también llamando a Supabase directamente), cambios a la vez sin perder ninguno, revocar un enlace, dejar de compartir y que nada vaya al bucket ni a la cuenta de quien la recibe. |
 | `merge-test.mjs` | La fusión de tres vías de canciones y capítulos (`js/merge.js`). |
 | `oracle-server.mjs` | Emulador de Oracle Object Storage: PAR de bucket (lista, lectura por rangos, escritura solo si la PAR la permite, 404 si está revocada o caducada) y API firmada (comprobar la clave, borrar objetos y crear, listar y revocar PAR). Verifica las firmas como Oracle, también las peticiones con cuerpo (`x-content-sha256`, `content-type`, `content-length`). |
-| `make-fixtures.mjs` | Genera una clave de API de prueba (no vale para nada real). |
+| `make-fixtures.mjs` | Genera claves de API de prueba (no valen para nada real): la de la cuenta principal (`fixtures/`, bucket `ns/musica`) y la de una segunda cuenta (`fixtures/otra/`, bucket `ns2/otro`), para probar varias claves (`../settings/oci-keys-e2e.cjs`). El emulador solo acepta en cada bucket la clave de su cuenta. |
 
 ## Cómo ejecutarlas
 

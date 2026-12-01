@@ -15,3 +15,17 @@ cd tests/settings && node settings-e2e.cjs
 ```
 
 No se prueba la consola real de Oracle: los nombres de sus menús pueden cambiar con el tiempo.
+
+## Varias claves de Oracle
+
+`oci-keys-e2e.cjs` usa dos buckets en dos cuentas de Oracle, cada uno con su clave; el emulador solo acepta en cada bucket la de su cuenta. Comprueba:
+
+- La primera clave solo hace tuyo el bucket de su cuenta.
+- El panel dice qué bucket no tiene clave y ofrece «Añadir otra clave».
+- Una clave que no corresponde (configuración de una cuenta y `.pem` de otra) no se guarda.
+- Con la segunda clave, los dos buckets son tuyos, y cada uno firma con la suya. Con la de la otra cuenta, Oracle responde 401.
+- La clave privada no aparece en los ajustes.
+- Quitar una clave solo afecta a su bucket.
+- Una instalación antigua con una sola clave se convierte a la lista sin volver a subir el `.pem` y sigue firmando bien.
+
+Necesita las claves de prueba de las dos cuentas (`node ../sharing/make-fixtures.mjs`). Resultado: 17 comprobaciones correctas.

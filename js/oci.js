@@ -4,10 +4,12 @@
 // https://docs.oracle.com/en-us/iaas/Content/API/Concepts/signingrequests.htm
 // (RSA-SHA256 sobre "(request-target)", "host" y "x-date").
 // La clave privada se importa como CryptoKey NO exportable y se guarda solo en este dispositivo.
+// Puede haber varias claves (una por cuenta de Oracle): cada bucket usa la que tiene permiso sobre él.
 import * as db from './db.js';
 import { S, saveKV } from './store.js';
 
-const KEY = 'oci-key';
+const OLD_KEY = 'oci-key';               // versión anterior: una sola clave
+const keyName = id => `oci-key:${id}`;
 
 /** Lee el texto de «Configuration file preview» que muestra Oracle al crear la clave de API. */
 export function parseConfig(text) {
@@ -40,26 +42,61 @@ export async function importPem(pem) {
   } catch { throw new Error('No se pudo leer la clave privada'); }
 }
 
-// --- Configuración guardada en el dispositivo -------------------------------
-export const configured = () => !!S.settings.oci?.user;
-let keyCache = null;
-async function key() {
-  if (!keyCache) keyCache = await db.get('kv', KEY);
-  if (!keyCache) throw new Error('Falta la clave privada de Oracle');
-  return keyCache;
+// --- Claves guardadas en el dispositivo ------------------------------------------
+// S.settings.ociKeys = [{id, user, fingerprint, tenancy, verified: [bucket…]}]; cada CryptoKey, en
+// IndexedDB como «oci-key:<id>». `verified` son los buckets (id|url) en los que esa clave ha podido
+// escribir y borrar. Nada de esto se sincroniza con la cuenta.
+export const keys = () => S.settings.ociKeys || [];
+export const configured = () => keys().length > 0;
+/** Clave que tiene comprobado el bucket (por su id|url), o undefined. */
+export const keyForBucket = bucketKey => keys().find(k => (k.verified || []).includes(bucketKey));
+const cache = new Map();
+async function cryptoKey(id) {
+  if (!cache.has(id)) {
+    const k = await db.get('kv', keyName(id));
+    if (!k) throw new Error('Falta la clave privada de Oracle en este dispositivo: vuelve a añadirla');
+    cache.set(id, k);
+  }
+  return cache.get(id);
 }
-export async function save(cfg, cryptoKey) {
-  await db.put('kv', KEY, cryptoKey);
-  keyCache = cryptoKey;
-  S.settings.oci = { user: cfg.user, fingerprint: cfg.fingerprint, tenancy: cfg.tenancy };
+/** Convierte la configuración antigua (una sola clave en S.settings.oci) a la lista. Sin volver a subir el .pem. */
+export async function migrate() {
+  const old = S.settings.oci;
+  if (!old?.user) { if (old) { delete S.settings.oci; await saveKV('settings', false); } return; }
+  const k = await db.get('kv', OLD_KEY).catch(() => null);
+  if (!k) { delete S.settings.oci; await saveKV('settings', false); return; }
+  const id = 'k1';
+  await db.put('kv', keyName(id), k);
+  S.settings.ociKeys = [...keys().filter(x => x.id !== id), { id, user: old.user, fingerprint: old.fingerprint, tenancy: old.tenancy, verified: old.verified || [] }];
+  delete S.settings.oci;
   await saveKV('settings', false);
+  await db.del('kv', OLD_KEY).catch(() => {});
 }
-export async function forget() {
-  await db.del('kv', KEY).catch(() => {});
-  keyCache = null;
+/**
+ * Guarda una clave. Si ya hay una del mismo usuario con la misma huella, la sustituye (conserva lo
+ * comprobado); si no, se añade a la lista. Devuelve su id.
+ */
+export async function save(cfg, key) {
+  const same = keys().find(k => k.user === cfg.user && k.fingerprint === cfg.fingerprint);
+  const id = same?.id || `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  await db.put('kv', keyName(id), key);
+  cache.set(id, key);
+  const entry = { id, user: cfg.user, fingerprint: cfg.fingerprint, tenancy: cfg.tenancy, verified: same?.verified || [] };
+  S.settings.ociKeys = [...keys().filter(k => k.id !== id), entry];
+  await saveKV('settings', false);
+  return id;
+}
+/** Quita una clave (o todas, sin id) de este dispositivo. */
+export async function forget(id = null) {
+  const gone = id ? keys().filter(k => k.id === id) : keys();
+  for (const k of gone) { await db.del('kv', keyName(k.id)).catch(() => {}); cache.delete(k.id); }
+  if (!id) await db.del('kv', OLD_KEY).catch(() => {});
+  S.settings.ociKeys = id ? keys().filter(k => k.id !== id) : [];
   delete S.settings.oci;
   await saveKV('settings', false);
 }
+/** Nombre corto de una clave para la interfaz: huella abreviada y cuenta. */
+export const keyLabel = k => `huella …${String(k.fingerprint || '').slice(-5)} · cuenta …${String(k.tenancy || '').slice(-6)}`;
 
 // --- Firma ---------------------------------------------------------------------
 // Codificación estricta de RFC 3986 (encodeURIComponent deja sin codificar !'()*).
@@ -98,18 +135,25 @@ export function target(parUrl) {
   return { base: region ? `https://objectstorage.${region}.oraclecloud.com` : u.origin, ns: decodeURIComponent(m[1]), bucket: decodeURIComponent(m[2]) };
 }
 
-async function call(method, url, json, extraHeaders) {
-  const cfg = S.settings.oci;
-  if (!cfg?.user) throw new Error('No hay clave de API de Oracle');
+// Qué clave firma las peticiones de cada bucket: la que se indique al comprobarlo o la que lo tiene
+// comprobado. `bucketKeyOf(parUrl)` lo da cloud.js (id|url del bucket conectado con esa URL).
+let bucketKeyOf = () => '';
+export const setBucketKeyOf = fn => { bucketKeyOf = fn; };
+function keyForUrl(parUrl, keyId) {
+  if (keyId) return keys().find(k => k.id === keyId);
+  return keyForBucket(bucketKeyOf(parUrl)) || (keys().length === 1 ? keys()[0] : undefined);
+}
+async function call(method, url, json, extraHeaders, cfg) {
+  if (!cfg?.user) throw new Error(configured() ? 'Ninguna de tus claves de Oracle tiene permiso sobre este bucket' : 'No hay clave de API de Oracle');
   const body = json === undefined ? null : JSON.stringify(json);
-  const { headers } = await sign(method, url, cfg, await key(), undefined, body);
+  const { headers } = await sign(method, url, cfg, await cryptoKey(cfg.id), undefined, body);
   const r = await fetch(url, { method, headers: { ...headers, ...extraHeaders }, body, cache: 'no-store' });
   let code = '';
   if (!r.ok) { try { code = (await r.json()).code || ''; } catch { /* sin cuerpo */ } }
   return { r, code };
 }
 const explain = (r, code, what) => {
-  if (r.status === 401) return `Oracle no aceptó la clave de API (401${code ? ` ${code}` : ''}). Revisa que la configuración y el archivo .pem sean de la misma clave y que la hora del dispositivo sea correcta.`;
+  if (r.status === 401) return `Oracle no aceptó la clave de API (401${code ? ` ${code}` : ''}). Revisa que la configuración y el archivo .pem sean de la misma clave, que sea la de la cuenta de este bucket y que la hora del dispositivo sea correcta.`;
   if (r.status === 404 || r.status === 403) return `Oracle no te deja ${what} (${r.status}${code ? ` ${code}` : ''}): tu usuario no tiene permiso sobre ese bucket o no existe.`;
   return `Oracle respondió ${r.status}${code ? ` ${code}` : ''} al ${what}`;
 };
@@ -118,33 +162,33 @@ function accessError(r, code, what) {
 }
 
 /** Comprueba la clave leyendo los datos del bucket. */
-export async function check(parUrl) {
+export async function check(parUrl, keyId = null) {
   const { base, ns, bucket } = target(parUrl);
-  const { r, code } = await call('GET', `${base}/n/${enc(ns)}/b/${enc(bucket)}`);
+  const { r, code } = await call('GET', `${base}/n/${enc(ns)}/b/${enc(bucket)}`, undefined, undefined, keyForUrl(parUrl, keyId));
   if (!r.ok) throw accessError(r, code, 'leer el bucket');
 }
 
 /** Verifica la PAR de escritura y la clave de borrado con un nombre reservado y único. */
-export async function checkAccess(parUrl) {
-  await check(parUrl);
+export async function checkAccess(parUrl, keyId = null) {
+  await check(parUrl, keyId);
   const name = `_fiora/acceso-${crypto.randomUUID()}.txt`;
-  await deleteObject(parUrl, name);   // comprueba que podemos limpiar el objeto antes de crear nada
+  await deleteObject(parUrl, name, '', keyId);   // comprueba que podemos limpiar el objeto antes de crear nada
   const url = parUrl + name.split('/').map(enc).join('/');
   try {
     const r = await fetch(url, { method: 'PUT', body: 'Fiora comprueba los permisos de este bucket.', cache: 'no-store' });
     if (!r.ok) throw Object.assign(new Error(`La URL del bucket de Oracle no permitió escribir (${r.status}). Comprueba que su acceso incluya escritura.`), { status: r.status });
   } catch (e) {
     // Si se perdió la respuesta después de subir, Oracle aún puede haber recibido el objeto.
-    await deleteObject(parUrl, name).catch(() => {});
+    await deleteObject(parUrl, name, '', keyId).catch(() => {});
     throw e;
   }
-  await deleteObject(parUrl, name);
+  await deleteObject(parUrl, name, '', keyId);
 }
 
 /** Borra un objeto. Si ya no existía, también cuenta como borrado. */
-export async function deleteObject(parUrl, name, etag = '') {
+export async function deleteObject(parUrl, name, etag = '', keyId = null) {
   const { base, ns, bucket } = target(parUrl);
-  const { r, code } = await call('DELETE', `${base}/n/${enc(ns)}/b/${enc(bucket)}/o/${enc(name)}`, undefined, etag ? { 'If-Match': etag } : undefined);
+  const { r, code } = await call('DELETE', `${base}/n/${enc(ns)}/b/${enc(bucket)}/o/${enc(name)}`, undefined, etag ? { 'If-Match': etag } : undefined, keyForUrl(parUrl, keyId));
   if (r.ok || code === 'ObjectNotFound') return;
   throw accessError(r, code, 'borrar el archivo');
 }
@@ -159,7 +203,7 @@ const parBase = parUrl => { const { base, ns, bucket } = target(parUrl); return 
 
 /** Enlaces creados por Fiora para este bucket: [{id, who, expires, created}], los vigentes primero. */
 export async function listShares(parUrl) {
-  const { r, code } = await call('GET', `${parBase(parUrl)}?limit=1000`);
+  const { r, code } = await call('GET', `${parBase(parUrl)}?limit=1000`, undefined, undefined, keyForUrl(parUrl));
   if (!r.ok) throw new Error(explain(r, code, 'ver los enlaces del bucket'));
   const list = await r.json();
   return (Array.isArray(list) ? list : [])
@@ -178,7 +222,7 @@ export async function createShare(parUrl, who, days) {
   const { r, code } = await call('POST', parBase(parUrl), {
     name: SHARE + who, accessType: 'AnyObjectRead', bucketListingAction: 'ListObjects',
     timeExpires: new Date(Date.now() + days * 86400000).toISOString(),
-  });
+  }, undefined, keyForUrl(parUrl));
   if (!r.ok) throw new Error(explain(r, code, 'crear el enlace'));
   const j = await r.json();
   if (j.accessType && j.accessType !== 'AnyObjectRead') throw new Error('Oracle no creó el enlace como de solo lectura');
@@ -189,7 +233,7 @@ export async function createShare(parUrl, who, days) {
 
 /** Revoca un enlace: deja de funcionar al momento. Si ya no existía, también cuenta como revocado. */
 export async function revokeShare(parUrl, id) {
-  const { r, code } = await call('DELETE', `${parBase(parUrl)}/${enc(id)}`);
+  const { r, code } = await call('DELETE', `${parBase(parUrl)}/${enc(id)}`, undefined, undefined, keyForUrl(parUrl));
   if (r.ok || r.status === 404) return;
   throw new Error(explain(r, code, 'revocar el enlace'));
 }

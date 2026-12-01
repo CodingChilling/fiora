@@ -914,7 +914,7 @@ async function viewSettings(sec) {
   const dups = dev ? lib.findDuplicates(dupKeep) : [];
   const gb = n => (n / 1073741824).toFixed(n > 1073741824 * 10 ? 0 : 2);
   const bks = cloud.buckets(), target = cloud.uploadTarget();
-  const O = S.settings.oci, own = cloud.ownedBuckets();
+  const O = oci.configured() ? oci.keys()[0] : null, own = cloud.ownedBuckets();
   const ownOracle = own.filter(b => !cloud.isS3(b));
   const keySteps = `<ol class="steps"><li>En la consola de Oracle Cloud: icono de tu perfil (arriba a la derecha) → <b>Mi perfil</b> → <b>Claves API</b> (<i>API keys</i>) → <b>Agregar clave API</b>.</li>
         <li>Elige <b>Generar par de claves API</b>, pulsa <b>Descargar clave privada</b> y después <b>Agregar</b>.</li>
@@ -923,11 +923,19 @@ async function viewSettings(sec) {
         <label class="field area">${icon('lock')}<textarea name="config" rows="5" spellcheck="false" autocomplete="off" placeholder="[DEFAULT]&#10;user=ocid1.user.oc1..…&#10;fingerprint=…&#10;tenancy=ocid1.tenancy.oc1..…&#10;region=…" required></textarea></label>
         <label class="field">${icon('folder')}<input name="pem" type="file" accept=".pem,.key,text/plain" aria-label="Archivo de la clave privada (.pem)" required></label>
         <div class="actions"><button class="btn primary">Guardar y comprobar</button></div></form>`;
+  // Varias claves de Oracle: una por cuenta. Cada bucket usa la que tiene permiso sobre él.
+  const oracleBks = bks.filter(b => !cloud.isS3(b));
+  const bucketNames = k => oracleBks.filter(b => (k.verified || []).includes(`${b.id}|${b.url}`)).map(b => `«${esc(b.name)}»`);
+  const notOwned = oracleBks.filter(b => !cloud.owns(b));
   const keyPanel = O
-    ? `<p>Guardada en este dispositivo (huella …${esc(O.fingerprint.slice(-5))}). ${ownOracle.length ? `Escritura y borrado comprobados en ${ownOracle.map(b => `«${esc(b.name)}»`).join(', ')}.` : 'Falta comprobar escritura y borrado en un bucket de Oracle conectado.'}</p>
-      <div class="actions"><button class="btn" data-act="oci-recheck">${icon('sync')}Volver a comprobar</button><button class="btn ghost danger" data-act="oci-forget">Quitar clave</button></div>`
-    : `<p>Si usas Oracle, añade aquí la clave de API del usuario con permisos sobre tu bucket. Se guarda en este dispositivo. Si usas S3, los permisos se comprueban con la clave del bucket al conectarlo en Nube.</p>
-      ${bks.some(b => !cloud.isS3(b)) ? `<details class="more key-steps"><summary>Añadir la clave de API de Oracle</summary>${keySteps}</details>` : `<p class="muted">Para añadir una clave de Oracle, conecta primero tu bucket en <a class="link" href="#/ajustes/nube">Nube</a>.</p>`}`;
+    ? `<p>Guardadas en este dispositivo. Cada bucket de Oracle usa la clave de su cuenta.</p>
+      <ul class="buckets oci-keys">${oci.keys().map(k => { const names = bucketNames(k); return `<li><span class="badge-ic">${icon('lock')}</span><span class="row-text"><b>${names.length ? `Para ${names.join(', ')}` : 'Sin ningún bucket comprobado'}</b><small>Clave de Oracle · ${esc(oci.keyLabel(k))}</small></span>
+        <button class="btn sm ghost danger" data-act="oci-forget" data-kid="${esc(k.id)}" aria-label="Quitar esta clave">Quitar</button></li>`; }).join('')}</ul>
+      ${notOwned.length ? `<p class="muted">Sin clave que pueda escribir y borrar: ${notOwned.map(b => `«${esc(b.name)}»`).join(', ')}. Si es de otra cuenta de Oracle, añade su clave.</p>` : ''}
+      <div class="actions"><button class="btn" data-act="oci-recheck">${icon('sync')}Volver a comprobar</button></div>
+      <details class="more key-steps"><summary>Añadir otra clave (otra cuenta de Oracle)</summary>${keySteps}</details>`
+    : `<p>Si usas Oracle, añade aquí la clave de API del usuario con permisos sobre tu bucket. Se guarda en este dispositivo. Si tienes buckets en varias cuentas de Oracle, puedes añadir una clave por cuenta. Si usas S3, los permisos se comprueban con la clave del bucket al conectarlo en Nube.</p>
+      ${oracleBks.length ? `<details class="more key-steps"><summary>Añadir la clave de API de Oracle</summary>${keySteps}</details>` : `<p class="muted">Para añadir una clave de Oracle, conecta primero tu bucket en <a class="link" href="#/ajustes/nube">Nube</a>.</p>`}`;
   const steps = `<ol class="steps"><li>En la consola de Oracle Cloud: <b>Storage → Buckets → Create Bucket</b> (privado).</li>
        <li>Dentro del bucket: <b>Pre-Authenticated Requests → Create</b>. Destino: <b>Bucket</b>; acceso: <b>Permit object reads and writes</b>; marca <b>Enable Object Listing</b>; pon una caducidad lejana.</li>
        <li>Copia la URL que aparece (solo se muestra una vez) y pégala aquí. Es solo para tus dispositivos: <b>no la compartas</b>.</li></ol>`;
@@ -2827,14 +2835,16 @@ const ACTIONS = {
       refresh();
     }
   },
-  async 'oci-forget'() {
-    await oci.forget();
+  async 'oci-forget'(el) {
+    const id = el?.dataset?.kid || null;
+    if (id && oci.keys().length > 1 && !(await confirmDlg('¿Quitar esta clave de Oracle?', 'Los buckets de su cuenta dejarán de ser tuyos en este dispositivo (podrás seguir escuchándolos). Puedes volver a añadirla cuando quieras.', 'Quitar'))) return;
+    await oci.forget(id);
     if (!devReady()) { S.settings.dev = false; await saveKV('settings', false); }
     toast(devReady() ? 'Clave de Oracle quitada de este dispositivo. El bucket S3 conserva sus permisos.' : 'Clave de Oracle quitada de este dispositivo. Modo desarrollador desactivado.'); refresh();
   },
   async 'oci-recheck'() {
     const t = toast('Comprobando la clave con Oracle…', 0);
-    try { const own = await cloud.verifyKey(); t.done(own.length ? 'Escritura y borrado comprobados en Oracle' : 'Conecta un bucket de Oracle con una URL que permita escribir', 6000); }
+    try { const own = await cloud.verifyKey(); t.done(own.length ? `Escritura y borrado comprobados en ${own.map(b => `«${b.name}»`).join(', ')}` : 'Conecta un bucket de Oracle con una URL que permita escribir', 6000); }
     catch (e) { t.done(e.message, 9000); }
     refresh();
   },
@@ -3065,10 +3075,15 @@ document.addEventListener('submit', async e => {
       const cfg = oci.parseConfig(form.config.value);
       const file = form.pem.files[0];
       if (!file) throw new Error('Elige el archivo .pem de la clave privada');
-      await oci.save(cfg, await oci.importPem(await file.text()));
-      try { if (!(await cloud.verifyKey()).length) throw new Error('Conecta un bucket de Oracle que permita escribir y borrar'); }
-      catch (err) { await oci.forget(); throw err; }
-      t.done('Clave de Oracle conectada. Ya puedes activar el modo desarrollador.', 6000);
+      const existed = oci.keys().some(k => k.user === cfg.user && k.fingerprint === cfg.fingerprint);
+      const first = !oci.configured();
+      const id = await oci.save(cfg, await oci.importPem(await file.text()));
+      let gained;
+      try {
+        gained = await cloud.verifyKey(null, id);
+        if (!gained.length) throw new Error(cloud.buckets().some(b => !cloud.isS3(b) && !cloud.owns(b)) ? 'Esta clave no puede escribir y borrar en ningún bucket de Oracle conectado que no tengas ya' : 'Conecta un bucket de Oracle que permita escribir y borrar');
+      } catch (err) { if (!existed) await oci.forget(id); throw err; }
+      t.done(`${first ? 'Clave de Oracle conectada' : 'Clave añadida'}: escritura y borrado comprobados en ${gained.map(b => `«${b.name}»`).join(', ')}.${first ? ' Ya puedes activar el modo desarrollador.' : ''}`, 7000);
       refresh();
     } catch (err) { t.done(err.message, 9000); }
   }
@@ -3534,7 +3549,7 @@ async function accountSync() {
 async function verifyCloudAccess(recheckOracle = false) {
   if (!navigator.onLine) return;
   const pending = cloud.verifySavedS3Access().catch(e => console.warn('Permisos de S3', e));
-  if (oci.configured() && (recheckOracle || !S.settings.oci.verified?.length)) await cloud.verifyKey().catch(e => console.warn('Clave de Oracle', e));
+  if (oci.configured() && (recheckOracle || !oci.keys().some(k => k.verified?.length))) await cloud.verifyKey().catch(e => console.warn('Clave de Oracle', e));
   await pending;
   refresh();
 }
@@ -3555,6 +3570,7 @@ async function start() {
   if (typeof S.settings.volume === 'number') player.applyVolume(S.settings.volume);
   netState(false);
   cloud.migrate();
+  await oci.migrate().catch(e => console.warn('Clave de Oracle (migración)', e));   // de una sola clave a la lista
   await sealAiKeys().catch(e => console.warn('No se pudieron cifrar las claves de IA', e));
   if (devOn()) {
     const pending = everyTrack().filter(t => fileOutdated(t) && cloud.canWriteFile(t)).length;

@@ -40,7 +40,9 @@ export const trackBucket = t => (t.bucketId ? buckets().find(b => b.id === t.buc
 const keyOf = b => `${b.id}|${b.url}`;
 export const isS3 = b => b?.kind === 's3';
 /** ¿Se puede escribir en este bucket desde este dispositivo? (Oracle: con la clave de API; S3: si su clave escribe) */
-export const owns = b => !!b && (isS3(b) ? !!b.rw : oci.configured() && (S.settings.oci.verified || []).includes(keyOf(b)));
+export const owns = b => !!b && (isS3(b) ? !!b.rw : !!oci.keyForBucket(keyOf(b)));
+// Para firmar las peticiones de un bucket de Oracle con la clave que tiene permiso sobre él.
+oci.setBucketKeyOf(url => { const b = buckets().find(x => !isS3(x) && x.url === url); return b ? keyOf(b) : ''; });
 export const ownedBuckets = () => buckets().filter(owns);
 export const ownsTrack = t => !!t.cloudName && owns(trackBucket(t));
 export const canDeleteBucket = b => owns(b) && (!isS3(b) || b.canDelete === true);
@@ -54,23 +56,42 @@ export const uploadTarget = () => { const own = ownedBuckets(); return own.find(
 const readOnly = b => new Error(`${b ? `«${b.name}»` : 'Ese bucket'} es de solo lectura en este dispositivo. ${isS3(b) ? 'Comprueba que la clave del bucket tenga permiso de escritura.' : 'Comprueba que la URL de Oracle permita escribir y que la clave de API tenga permiso sobre ese bucket.'}`);
 
 /**
- * Comprueba con la clave de API sobre qué buckets conectados tiene permiso. Si no puede contactar
- * con Oracle, conserva lo que se sabía. Lanza el error si la clave no vale para ninguno.
+ * Comprueba con las claves de API sobre qué buckets de Oracle conectados tienen permiso para escribir
+ * y borrar. Cada bucket se queda con la primera clave que puede (primero la que ya lo tenía). Con
+ * `keyId`, solo se prueba esa clave (al añadirla), en los buckets que aún no son de otra.
+ * Si Oracle no contesta, se conserva lo que se sabía. Lanza el error si no vale para ninguno.
  */
-export async function verifyKey(only = null) {
+export async function verifyKey(only = null, keyId = null) {
   if (!oci.configured()) return [];
-  const settings = S.settings.oci;
-  const own = new Set(settings.verified || []);
+  const list = oci.keys();
+  const verified = new Map(list.map(k => [k.id, new Set(k.verified || [])]));
+  const holder = bk => list.find(k => verified.get(k.id).has(bk));
+  const gained = [];
   let firstError = null;
   for (const b of (only ? [only] : buckets()).filter(x => !isS3(x))) {
-    const k = keyOf(b);
-    try { await oci.checkAccess(b.url); own.add(k); }
-    catch (e) { if (!(e instanceof TypeError || e.status === 429 || e.status >= 500)) own.delete(k); firstError ||= e; }
+    const bk = keyOf(b);
+    if (keyId && holder(bk) && holder(bk).id !== keyId) continue;       // ya es tuyo con otra clave
+    const order = keyId ? list.filter(k => k.id === keyId) : [...list].sort((x, y) => verified.get(y.id).has(bk) - verified.get(x.id).has(bk));
+    for (const k of order) {
+      try {
+        await oci.checkAccess(b.url, k.id);
+        for (const set of verified.values()) set.delete(bk);
+        verified.get(k.id).add(bk);
+        gained.push(b);
+        break;
+      } catch (e) {
+        if (!(e instanceof TypeError || e.status === 429 || e.status >= 500)) verified.get(k.id).delete(bk);
+        firstError ||= e;
+      }
+    }
   }
-  if (S.settings.oci !== settings) return [];
-  delete settings.own;
-  settings.verified = [...own].filter(k => buckets().some(b => !isS3(b) && keyOf(b) === k));
+  if (S.settings.ociKeys !== list) return [];
+  for (const k of list) k.verified = [...verified.get(k.id)].filter(bk => buckets().some(b => !isS3(b) && keyOf(b) === bk));
   await saveKV('settings', false);
+  if (keyId) {
+    if (!gained.length && firstError) throw firstError;
+    return gained;
+  }
   const oracle = ownedBuckets().filter(b => !isS3(b));
   if (!only && !oracle.length && firstError) throw firstError;
   return oracle;

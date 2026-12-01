@@ -189,6 +189,7 @@ const sql = async q => (await fetch(API + '/__sql', { method: 'POST', body: q })
   // --- quitar la clave
   await O.goto(APP + '#/ajustes/desarrollador');
   await O.click('[data-act="oci-forget"]');
+  await O.waitForFunction(() => !document.querySelector('[data-act="oci-forget"]'));   // ya no queda ninguna clave
   await O.waitForSelector('details.key-steps');
   const devOff = await O.$eval('[data-toggle="dev"]', i => i.disabled && !i.checked);
   await O.goto(APP + '#/ajustes/nube'); await O.waitForSelector('.buckets');
