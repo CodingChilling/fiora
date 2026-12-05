@@ -369,6 +369,7 @@ Pruebas en [`tests/audio`](tests/audio/README.md).
 | Suavizar pausa y reanudación | Un fundido de 0,35 s en vez de un corte |
 | Mezclar también al saltar de canción | Al pulsar siguiente o anterior, la que suena se desvanece (hasta 3 s con mezcla cruzada, 1 s si no) |
 
+- **Volumen de Fiora**: cada dispositivo guarda el suyo y no se copia por la cuenta (antes sí, y un móvil podía quedarse sonando bajo con el volumen elegido en el ordenador, sin barra para subirlo). Se cambia en «Reproduciendo» y, en pantallas anchas, también en la barra inferior. Multiplica el volumen del sistema: al 100 % suena como cualquier otra app. En iPhone y iPad no hay barra, porque la página no puede cambiar el volumen.
 - Los fundidos multiplican el volumen que elijas, nunca lo cambian. En canciones cortas, entrada y salida juntas ocupan como mucho el 40 % de la canción.
 - No hay mezcla si no hay nada detrás, con «repetir una» ni con radios (las radios solo usan el fundido de pausa).
 - Funciona con el audio espacial: los dos elementos espaciales pasan por el mismo efecto.

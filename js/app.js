@@ -3410,6 +3410,7 @@ function renderNow() {
         <button class="icon-btn big js-play" data-act="toggle" aria-label="Reproducir o pausar"></button>
         <button class="icon-btn mid" data-act="next" aria-label="Siguiente">${icon('next')}</button>
         <button class="icon-btn js-repeat" data-act="repeat"></button></div>
+      ${fades.volumeControl() ? `<label class="now-vol">${icon('volume')}<input type="range" class="js-vol" min="0" max="100" value="${Math.round(player.volume() * 100)}" style="--p:${Math.round(player.volume() * 100)}%" aria-label="Volumen de Fiora en este dispositivo"></label>` : ''}
     </div><div class="pane"></div></div>`);
   syncState(); syncTime();
   renderNowPane();
@@ -3527,8 +3528,7 @@ document.addEventListener('input', e => {
     const d = P.audio.duration;
     if (Number.isFinite(d)) $$('.js-cur').forEach(c => { c.textContent = fmt((el.value / 1000) * d) || '0:00'; });
   } else if (el.classList.contains('js-vol')) {
-    el.style.setProperty('--p', `${el.value}%`);
-    player.setVolume(el.value / 100);
+    player.setVolume(el.value / 100);   // actualiza todas las barras de volumen
   }
 });
 document.addEventListener('change', async e => {
@@ -3633,7 +3633,6 @@ on('cloud-changed', async () => {
   await verifyCloudAccess(true);
   cloudSync(true);
 });
-on('volume', v => { player.applyVolume(v); });
 
 async function start() {
   try { await load(); }
@@ -3642,7 +3641,7 @@ async function start() {
     view.innerHTML = `<div class="wrap">${empty('x', 'No se pudo abrir la biblioteca', 'El navegador ha bloqueado el almacenamiento. Si estás en una ventana privada, prueba en una normal.')}</div>`;
     return;
   }
-  if (typeof S.settings.volume === 'number') player.applyVolume(S.settings.volume);
+  player.initVolume();
   netState(false);
   cloud.migrate();
   await oci.migrate().catch(e => console.warn('Clave de Oracle (migración)', e));   // de una sola clave a la lista

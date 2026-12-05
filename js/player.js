@@ -512,9 +512,17 @@ export const volume = () => vol;
 export function setVolume(v) {
   applyVolume(v);
   S.settings.volume = vol;
-  S.settings.volAt = Date.now();
   saveKV('settings', false);
-  emit('dirty');
+  for (const el of document.querySelectorAll('.js-vol')) { const p = Math.round(vol * 100); if (+el.value !== p) el.value = p; el.style.setProperty('--p', `${p}%`); }
+}
+/**
+ * El volumen es de cada dispositivo (antes se copiaba entre dispositivos por la cuenta, y un móvil sin
+ * barra de volumen podía quedarse sonando bajo con el que se eligió en otro). La primera vez, vuelve al 100 %.
+ */
+export function initVolume() {
+  const s = S.settings;
+  if (s.volLocal !== 1) { s.volume = 1; s.volLocal = 1; delete s.volAt; saveKV('settings', false); }
+  applyVolume(typeof s.volume === 'number' ? s.volume : 1);
 }
 
 // --- Eventos del elemento de audio ----------------------------------------

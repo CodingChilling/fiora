@@ -19,7 +19,6 @@ export function snapshot(withPrefs = false) {
       surpriseHours: { v: s.surpriseHours || 0, at: s.surpriseHoursAt || 0 },   // ventana del modo sorpresa en la biblioteca
       hiddenBuckets: { v: s.hiddenBuckets || [], at: s.hiddenBucketsAt || 0 },   // buckets ocultos en la Biblioteca
       genrePresets: { v: s.genrePresets || [], at: s.genrePresetsAt || 0 },
-      volume: { v: typeof s.volume === 'number' ? s.volume : 1, at: s.volAt || 0 },
       spatial: { v: s.spatial || null, at: s.spatialAt || 0 },      // audio espacial (8D): activado, modo, intensidad y velocidad
       fx: { v: s.fx || null, at: s.fxAt || 0 },                      // fundidos y transiciones entre canciones
     };
@@ -98,7 +97,7 @@ export async function merge(remote) {
     if (p.surpriseHours && p.surpriseHours.at > (s.surpriseHoursAt || 0)) { s.surpriseHours = p.surpriseHours.v; s.surpriseHoursAt = p.surpriseHours.at; }
     if (p.hiddenBuckets && p.hiddenBuckets.at > (s.hiddenBucketsAt || 0)) { s.hiddenBuckets = p.hiddenBuckets.v || []; s.hiddenBucketsAt = p.hiddenBuckets.at; emit('library'); }
     if (p.genrePresets && p.genrePresets.at > (s.genrePresetsAt || 0)) { s.genrePresets = p.genrePresets.v || []; s.genrePresetsAt = p.genrePresets.at; }
-    if (p.volume && p.volume.at > (s.volAt || 0)) { s.volume = p.volume.v; s.volAt = p.volume.at; emit('volume', s.volume); }
+    // El volumen es de cada dispositivo: no se copia de la cuenta (una copia antigua aún puede traerlo).
     if (p.spatial && p.spatial.v && p.spatial.at > (s.spatialAt || 0)) { s.spatial = p.spatial.v; s.spatialAt = p.spatial.at; emit('spatial-changed'); }
     if (p.fx && p.fx.v && p.fx.at > (s.fxAt || 0)) { s.fx = p.fx.v; s.fxAt = p.fx.at; emit('fx-changed'); }
     await saveKV('settings', false);

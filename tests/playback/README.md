@@ -13,4 +13,10 @@ Necesita los servidores de prueba (ver `tests/playlists/README.md`): la app en :
 cd tests/playback && NODE_PATH=/opt/node-tools/node_modules node playback-e2e.cjs
 ```
 
+`volume-e2e.cjs` (solo necesita la app en :8765) comprueba el **volumen por dispositivo**: un móvil que heredó un 20 % de otro dispositivo vuelve al 100 % al actualizar, una copia de la cuenta con otro volumen ya no lo cambia, el volumen no se sube a la cuenta, «Reproduciendo» tiene barra en el móvil (y no en navegadores que no dejan cambiar el volumen) y el valor se recuerda al recargar. 10 comprobaciones.
+
+```bash
+cd tests/playback && NODE_PATH=/opt/node-tools/node_modules node volume-e2e.cjs
+```
+
 Resultado: 56 comprobaciones correctas, varias ejecuciones seguidas. Incluye la carrera de cambiar de lista mientras la canción anterior está en sus últimos segundos (se provoca retrasando la carga con una escritura larga en IndexedDB).

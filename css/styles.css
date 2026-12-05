@@ -261,6 +261,8 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bord
 #now .ctl .big .ic { width: 30px; height: 30px; }
 #now .ctl .mid .ic { width: 30px; height: 30px; }
 #now .ctl .mid { color: var(--text); width: 52px; height: 52px; }
+#now .now-vol { display: flex; align-items: center; gap: 10px; max-width: 380px; width: 100%; margin: 0 auto; color: var(--muted); }
+#now .now-vol .ic { width: 20px; height: 20px; flex: none; }
 @media (min-width: 900px) {
   #now .body { flex-direction: row; gap: 48px; align-items: stretch; }
   #now .left { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; justify-content: center; max-width: 460px; }
