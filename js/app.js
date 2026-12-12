@@ -87,6 +87,10 @@ function toast(msg, ms = 3400) {
   return { set: m => { el.textContent = m; }, done: (m, t = 3400) => { if (m) el.textContent = m; setTimeout(() => el.remove(), m ? t : 0); } };
 }
 on('toast', toast);
+// Si la reproducción se para sola con la app en segundo plano, el aviso se ve al volver (no se pierde).
+let stoppedNote = '';
+on('stopped', msg => { if (document.visibilityState === 'hidden') stoppedNote = msg; });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && stoppedNote) { toast(stoppedNote, 8000); stoppedNote = ''; } });
 
 // ------------------------------------------------------- hojas y diálogos
 const sheet = $('#sheet');

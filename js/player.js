@@ -113,12 +113,71 @@ function tick() {
     if (fx.has(el)) setVol(el);
   }
   maybeCross();
+  maybePreload();
   if (audio.paused && !outgoing.size && ![...fx.values()].some(f => f.ramp)) { clearInterval(timer); timer = null; }
 }
 function run() { if (!timer) timer = setInterval(tick, 40); }
 
+// --- Siguiente canción preparada -------------------------------------------------
+// En segundo plano (pantalla bloqueada, otra app), el cambio de canción tiene que ser inmediato: si al
+// acabar una canción hay que esperar a la red o a la base de datos para empezar la siguiente, durante ese
+// hueco no suena nada y el móvil puede cortar la red o dejar de considerar que la app está reproduciendo.
+// Por eso, en los últimos segundos de cada canción se carga la siguiente en el elemento libre de la ruta
+// normal: al acabar, solo hay que darle al play. Si la cola cambia, la preparada se descarta.
+const PRELOAD_SECS = 30;
+let pre = null;            // {el, id, src, ok} — `ok`: la dirección ya está puesta en el elemento
+let extendedFor = -1;      // carga para la que ya se intentó alargar la cola (la continuación automática)
+let preFail = '';          // «carga|canción» que no se pudo preparar (no se reintenta en cada vuelta)
+/** La canción que sonará después, sin sacar nada de la cola (la continuación automática sí se añade, una vez). */
+function peekNext() {
+  if (P.repeat === 'one') return null;
+  const ok = t => !skipOffline(t);
+  const u = P.user.find(ok);
+  if (u) return u;
+  for (let i = P.index + 1; i < P.queue.length; i++) if (ok(P.queue[i])) return P.queue[i];
+  if (P.repeat === 'all') return P.queue.find(ok) || null;
+  if (extendedFor !== loadToken) { extendedFor = loadToken; if (extend()) return P.queue[P.index + 1] || null; }
+  return null;
+}
+function maybePreload() {
+  const t = P.now;
+  if (!t || t.radio || audio.paused || ready !== loadToken || kindOf(audio) !== 'main' || spatial.settings().on) return;
+  const d = audio.duration;
+  if (!Number.isFinite(d) || d <= 0 || d - audio.currentTime > PRELOAD_SECS) return;
+  // Se mira en cada vuelta: si la cola cambia (añades algo a tu cola), se prepara la nueva siguiente.
+  const n = peekNext();
+  if (!n || n.radio || n.id === t.id) { if (pre) dropPreload(); return; }
+  if (pre?.id === n.id || preFail === `${loadToken}|${n.id}`) return;
+  dropPreload();
+  const token = loadToken, el = mains.find(e => e !== audio && !outgoing.has(e));
+  if (!el) return;
+  const p = pre = { el, id: n.id, src: '', ok: false };
+  resolveSrc(n).then(src => {
+    if (pre !== p || token !== loadToken || el === audio || outgoing.has(el)) { if (src.startsWith('blob:')) URL.revokeObjectURL(src); return; }
+    fx.delete(el);
+    own(el, src);
+    p.src = src; p.ok = true;
+    el.src = src;
+    el.load();
+  }).catch(() => { if (pre === p) { pre = null; preFail = `${token}|${n.id}`; } });
+}
+/** Descarta la canción preparada (y vacía su elemento si no es el que suena). */
+function dropPreload() {
+  const p = pre; pre = null;
+  if (p?.ok && p.el !== audio && !outgoing.has(p.el)) stopEl(p.el);
+}
+/** Si la canción que va a sonar es la preparada, la entrega (y deja de estar preparada). */
+function takePreload(t) {
+  const p = pre;
+  if (!p) return null;
+  pre = null;
+  if (p.ok && p.id === t.id && !spatial.settings().on && p.el !== audio && !outgoing.has(p.el) && !p.el.error && p.el.getAttribute('src') === p.src) return p;
+  if (p.ok && p.el !== audio && !outgoing.has(p.el)) stopEl(p.el);
+  return null;
+}
+
 /** ¿Hay algo detrás de lo que suena? (sin sacar nada de la cola) */
-const skipOffline = t => !navigator.onLine && !t.radio && !t.hasBlob;
+const skipOffline = t => !navigator.onLine && !t.radio && !t.hasBlob && pre?.id !== t.id;
 /** Mezcla cruzada automática: cuando a la canción le quedan los segundos del solape, empieza la siguiente. */
 function maybeCross() {
   const t = P.now;
@@ -208,22 +267,28 @@ async function load(autoplay = true, opts = {}) {
   let used = null;
   if (!t) { clearTimeout(watchdog); use(pick('main', 0)); curSrc = ''; audio.removeAttribute('src'); audio.load(); return; }
   const overlap = overlapFor(t, opts);
+  const ready1 = takePreload(t);               // la siguiente ya cargada: se cambia sin esperar a nada
   try {
-    const src = await resolveSrc(t);
-    if (token !== loadToken) { if (src.startsWith('blob:')) URL.revokeObjectURL(src); return; }
-    // ¿Ruta espacial? Solo canciones de la biblioteca con el 8D activado y fuente compatible.
-    const target = spatial.settings().on && !t.radio && prepareSpatial() ? pick('spatial', overlap) : null;
-    const spatialRoute = await spatial.routeFor(t, src, target).catch(() => false);
-    if (token !== loadToken) { if (src.startsWith('blob:')) URL.revokeObjectURL(src); return; }
+    let src, el;
+    if (ready1) { src = ready1.src; el = ready1.el; }
+    else {
+      src = await resolveSrc(t);
+      if (token !== loadToken) { if (src.startsWith('blob:')) URL.revokeObjectURL(src); return; }
+      // ¿Ruta espacial? Solo canciones de la biblioteca con el 8D activado y fuente compatible.
+      const target = spatial.settings().on && !t.radio && prepareSpatial() ? pick('spatial', overlap) : null;
+      const spatialRoute = await spatial.routeFor(t, src, target).catch(() => false);
+      if (token !== loadToken) { if (src.startsWith('blob:')) URL.revokeObjectURL(src); return; }
+      el = pick(spatialRoute ? 'spatial' : 'main', overlap);
+    }
     clearTimeout(watchdog);
-    const el = pick(spatialRoute ? 'spatial' : 'main', overlap);
+    const spatialRoute = kindOf(el) === 'spatial';
     use(el, el === audio ? 0 : overlap);
     fx.set(el, fresh(t, overlap || null));       // en una mezcla, la nueva entra durante el mismo solape
     own(el, src);
     curSrc = src;
     used = el;
     setVol(el);
-    el.src = src;
+    if (!ready1) el.src = src;
     ready = token;
     run();
     if (autoplay) await el.play();
@@ -300,7 +365,7 @@ function onError(e) {
   emit('toast', `No se pudo reproducir «${t?.title || ''}»${navigator.onLine ? '' : ' (sin conexión)'}`);
   console.warn(e);
   if (++errors < 3 && (P.user.length || P.index < P.queue.length - 1)) next(true);
-  else { errors = 0; emit('state'); }
+  else { errors = 0; emit('state'); emit('stopped', `La reproducción se detuvo: no se pudo reproducir «${t?.title || ''}»${navigator.onLine ? '' : ' (sin conexión)'}`); }
 }
 
 const canPlay = t => !!(t.hasBlob || t.url || (t.cloudName && configured()));
@@ -394,14 +459,19 @@ export function next(auto = false, opts = {}) {
   if (!P.now) return;
   if (auto && P.repeat === 'one' && !opts.cross) { audio.currentTime = 0; audio.play(); return; }
   const o = { ...opts, auto };
-  const ok = t => !skipOffline(t);
-  const u = P.user.findIndex(ok);
-  if (u >= 0) return jumpUser(u, o);                 // primero, lo que el usuario puso en cola
-  for (let i = P.index + 1; i < P.queue.length; i++) if (ok(P.queue[i])) return playContext(i, o);
-  if (P.repeat === 'all') { const i = P.queue.findIndex(ok); if (i >= 0) return playContext(i, o); }
-  if (extend()) return playContext(P.index + 1, o);  // continuación automática
-  if (opts.cross) return;                            // no hay nada detrás: la canción termina sola
-  if (!auto) { const i = P.queue.findIndex(ok); if (i >= 0) return playContext(i, o); }
+  // Sin conexión se saltan las que no están descargadas. Pero en segundo plano el móvil puede decir
+  // «sin conexión» un momento aunque la haya: si por eso no quedara nada, se intenta igualmente (si de
+  // verdad no hay red, el error pasa a la siguiente, como siempre).
+  for (const ok of [t => !skipOffline(t), () => true]) {
+    const u = P.user.findIndex(ok);
+    if (u >= 0) return jumpUser(u, o);                 // primero, lo que el usuario puso en cola
+    for (let i = P.index + 1; i < P.queue.length; i++) if (ok(P.queue[i])) return playContext(i, o);
+    if (P.repeat === 'all') { const i = P.queue.findIndex(ok); if (i >= 0) return playContext(i, o); }
+    if (extend()) return playContext(P.index + 1, o);  // continuación automática
+    if (opts.cross) return;                            // no hay nada detrás: la canción termina sola
+    if (!auto) { const i = P.queue.findIndex(ok); if (i >= 0) return playContext(i, o); }
+    if (navigator.onLine) break;                       // con conexión no hay nada que reintentar
+  }
   P.fromUser = false;
   audio.pause(); emit('state');
 }
@@ -529,8 +599,9 @@ export function initVolume() {
 const handlers = [];
 const listen = (name, fn) => handlers.push([name, fn]);
 listen('ended', () => { if (sess) sess.done = true; next(true); });
-listen('play', () => { errors = 0; run(); emit('state'); });
-listen('pause', () => emit('state'));
+const playbackState = v => { try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = v; } catch { /* no admitido */ } };
+listen('play', () => { errors = 0; run(); playbackState('playing'); emit('state'); });
+listen('pause', () => { playbackState('paused'); emit('state'); });
 listen('waiting', () => emit('state'));
 listen('playing', () => emit('state'));
 listen('error', () => { if (audio.src && P.current) onError(audio.error); });

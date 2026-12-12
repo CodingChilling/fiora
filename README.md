@@ -371,6 +371,7 @@ Pruebas en [`tests/audio`](tests/audio/README.md).
 
 - **Volumen de Fiora**: cada dispositivo guarda el suyo y no se copia por la cuenta (antes sí, y un móvil podía quedarse sonando bajo con el volumen elegido en el ordenador, sin barra para subirlo). Se cambia en «Reproduciendo» y, en pantallas anchas, también en la barra inferior. Multiplica el volumen del sistema: al 100 % suena como cualquier otra app. En iPhone y iPad no hay barra, porque la página no puede cambiar el volumen.
 - Los fundidos multiplican el volumen que elijas, nunca lo cambian. En canciones cortas, entrada y salida juntas ocupan como mucho el 40 % de la canción.
+- **En segundo plano** (pantalla bloqueada, otra app), en los últimos 30 s de cada canción se carga ya la siguiente. Al acabar solo hay que darle al play, sin esperar a la red ni a la base de datos: en ese hueco sin sonido el móvil podía parar la reproducción. Si el móvil dice «sin conexión» y no queda ninguna canción descargada, se intenta igualmente la siguiente en vez de pararse. Si aun así se para (tres canciones seguidas que no se pueden reproducir), al volver a la app se explica por qué. Los controles del sistema reciben si está sonando o en pausa.
 - No hay mezcla si no hay nada detrás, con «repetir una» ni con radios (las radios solo usan el fundido de pausa).
 - Funciona con el audio espacial: los dos elementos espaciales pasan por el mismo efecto.
 - Se guarda en el dispositivo y, con sesión, en tu cuenta (sin tablas nuevas).

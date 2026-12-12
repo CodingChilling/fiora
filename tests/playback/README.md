@@ -13,6 +13,20 @@ Necesita los servidores de prueba (ver `tests/playlists/README.md`): la app en :
 cd tests/playback && NODE_PATH=/opt/node-tools/node_modules node playback-e2e.cjs
 ```
 
+`background-e2e.cjs` (solo necesita la app en :8765) comprueba el **cambio de canción en segundo plano**, con la página oculta y el estado de conexión simulados:
+- la siguiente se prepara antes de que acabe la que suena;
+- con la app oculta y la base de datos de los audios ocupada 4 s, la siguiente empieza en unos milisegundos (antes del arreglo, más de 3 s de silencio);
+- una canción añadida a tu cola sustituye a la preparada;
+- con canciones de la nube y el móvil diciendo «sin conexión», pasa a la siguiente en vez de pararse;
+- el estado de los controles del sistema (`playbackState`) es el correcto;
+- si la reproducción se para de verdad, al volver a la app se explica por qué.
+
+10 comprobaciones.
+
+```bash
+cd tests/playback && NODE_PATH=/opt/node-tools/node_modules node background-e2e.cjs
+```
+
 `volume-e2e.cjs` (solo necesita la app en :8765) comprueba el **volumen por dispositivo**: un móvil que heredó un 20 % de otro dispositivo vuelve al 100 % al actualizar, una copia de la cuenta con otro volumen ya no lo cambia, el volumen no se sube a la cuenta, «Reproduciendo» tiene barra en el móvil (y no en navegadores que no dejan cambiar el volumen) y el valor se recuerda al recargar. 10 comprobaciones.
 
 ```bash
