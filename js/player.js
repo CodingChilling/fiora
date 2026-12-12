@@ -73,11 +73,15 @@ function use(el, keep = 0) {
 // ajustes), `g` (ganancia de las rampas de pausa y despedida) y `ramp` (la rampa en curso).
 const fx = new Map();
 const fresh = (t, fin = null) => ({ fin, g: 1, ramp: null, radio: !!t?.radio });
+// Con la app en segundo plano (pantalla bloqueada, otra app) no hay fundidos de entrada y salida ni
+// mezclas: una canción que empieza o acaba con el volumen casi a 0 depende de un temporizador que el
+// móvil ralentiza o congela, y en Android puede quedarse sin sonar. Cada canción suena a su volumen.
+const background = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
 function gainOf(el) {
   const f = fx.get(el);
   if (!f || !fades.volumeControl()) return 1;
   let g = f.g;
-  if (!f.radio) {
+  if (!f.radio && !background()) {
     const s = fades.settings(), d = el.duration;
     const { fin, fout } = fades.shape(s, d);
     g *= fades.positional(el.currentTime || 0, d, f.fin ?? fin, fout);
@@ -181,7 +185,7 @@ const skipOffline = t => !navigator.onLine && !t.radio && !t.hasBlob && pre?.id 
 /** Mezcla cruzada automática: cuando a la canción le quedan los segundos del solape, empieza la siguiente. */
 function maybeCross() {
   const t = P.now;
-  if (!t || t.radio || audio.paused || ready !== loadToken || crossedFor === loadToken || P.repeat === 'one' || !fades.volumeControl()) return;
+  if (!t || t.radio || audio.paused || ready !== loadToken || crossedFor === loadToken || P.repeat === 'one' || !fades.volumeControl() || background()) return;
   const X = fades.crossFor(fades.settings(), audio.duration);
   if (!X || audio.duration - audio.currentTime > X || audio.currentTime < 1) return;
   crossedFor = loadToken;
@@ -250,7 +254,7 @@ async function resolveSrc(t) {
  */
 function overlapFor(t, opts) {
   const cur = fx.get(audio);
-  if (!t || t.radio || !cur || cur.radio || audio.paused || !audio.getAttribute('src') || !fades.volumeControl()) return 0;
+  if (!t || t.radio || !cur || cur.radio || audio.paused || !audio.getAttribute('src') || !fades.volumeControl() || background()) return 0;
   if (opts.cross) return opts.cross;
   const s = fades.settings();
   if (opts.auto || !s.manual) return 0;
@@ -727,8 +731,9 @@ on('track', t => { if (restored && restored.id !== t?.id) restored = null; if (!
 on('personal-cleared', () => { db.del('kv', LAST).catch(() => {}); });   // otra cuenta en este dispositivo
 addEventListener('pagehide', () => saveLast(true));
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'hidden') return;
+  if (document.visibilityState !== 'hidden') { setVol(audio); return; }   // de vuelta: los fundidos de los ajustes vuelven a aplicarse
   saveLast(true);
+  setVol(audio);                         // sin fundido de entrada o salida en segundo plano: a su volumen ya
   // Una pausa o reanudación suave a medias se termina ya (en segundo plano el temporizador no es fiable).
   const f = fx.get(audio);
   if (pausing) { const el = audio; pausing = 0; if (f?.ramp) { const r = f.ramp; f.ramp = null; r.done(false); } el.pause(); }

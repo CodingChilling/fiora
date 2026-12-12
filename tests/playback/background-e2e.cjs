@@ -148,6 +148,44 @@ const STREAM = 'https://musica.example/'; // canciones «de la nube» servidas p
   await hide(false);
   await soft(async () => { const st = await import('./js/store.js'); st.S.settings.fx = { ...(st.S.settings.fx || {}), pause: false }; (await import('./js/player.js')).pause(); });
 
+  // --- 7. «siguiente» desde la pantalla de bloqueo con mezclas y fundidos activados
+  await page.evaluate(async () => { const st = await import('./js/store.js'); st.S.settings.fx = { fadeIn: 3, fadeOut: 3, mode: 'cross', cross: 4, pause: true, manual: true }; });
+  await titles(['Uno', 'Dos', 'Tres']);
+  await until(async () => { const pl = await import('./js/player.js'); return pl.P.current?.title === 'Uno' && !pl.P.audio.paused && pl.P.audio.currentTime > 3.2; });
+  await hide(true);
+  const skip = await page.evaluate(async () => {
+    const pl = await import('./js/player.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+    pl.next(false);                                   // botón «siguiente» del sistema
+    await new Promise(r => { const f = () => (pl.P.current?.title === 'Dos' && !pl.P.audio.paused && pl.P.audio.currentTime > 0) ? r() : setTimeout(f, 5); f(); });
+    await wait(100);
+    const e = pl.elements();
+    return { v: pl.P.audio.volume, sounding: e.all.filter(x => !x.paused && x.getAttribute('src')).length, out: e.outgoing.length };
+  });
+  check(skip.v > 0.99 && skip.sounding === 1 && !skip.out, `7. En segundo plano, «siguiente» con mezcla al saltar y fundido de entrada: la nueva suena ya a su volumen (${skip.v.toFixed(2)}), sin mezclar`);
+  // fin de canción en segundo plano con mezcla cruzada y fundido de salida: ni baja a 0 ni se solapa
+  await seekEnd(2.5);
+  const end = await page.evaluate(async () => {
+    const pl = await import('./js/player.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+    await wait(700);
+    const vEnd = pl.P.audio.volume, mixed = pl.elements().outgoing.length;
+    await new Promise(r => { const f = () => (pl.P.current?.title === 'Tres' && !pl.P.audio.paused && pl.P.audio.currentTime > 0) ? r() : setTimeout(f, 5); f(); });
+    await wait(100);
+    return { vEnd, mixed, vNew: pl.P.audio.volume };
+  });
+  check(end.vEnd > 0.99 && !end.mixed && end.vNew > 0.99, `   Al acabar una canción en segundo plano no se desvanece ni se mezcla: la siguiente empieza a su volumen (${end.vEnd.toFixed(2)} → ${end.vNew.toFixed(2)})`);
+  // con la app abierta, las mezclas y fundidos siguen como siempre
+  await hide(false);
+  await page.waitForTimeout(400);
+  const fg = await page.evaluate(async () => {
+    const pl = await import('./js/player.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+    pl.next(false);
+    await new Promise(r => { const f = () => (pl.P.current?.title !== 'Tres' && !pl.P.audio.paused && pl.P.audio.currentTime > 0) ? r() : setTimeout(f, 5); f(); });
+    await wait(60);
+    return { v: pl.P.audio.volume, out: pl.elements().outgoing.length };
+  });
+  check(fg.v < 0.9 && fg.out === 1, `   Con la app abierta, la mezcla al saltar y el fundido de entrada siguen igual (entra a ${fg.v.toFixed(2)}, mezclándose)`);
+  await page.evaluate(async () => { const st = await import('./js/store.js'), pl = await import('./js/player.js'); st.S.settings.fx = {}; pl.pause(); });
+
   check(!errs.length, 'Sin errores de JavaScript' + (errs.length ? `: ${errs.join(' | ')}` : ''));
   await b.close();
   console.log(`\n${ok} comprobaciones correctas, ${fails} fallos`);

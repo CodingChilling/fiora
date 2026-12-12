@@ -30,9 +30,10 @@ cd tests/playback && NODE_PATH=/opt/node-tools/node_modules node playback-e2e.cj
 - con canciones de la nube y el móvil diciendo «sin conexión», pasa a la siguiente en vez de pararse;
 - el estado de los controles del sistema (`playbackState`) es el correcto;
 - si la reproducción se para de verdad, al volver a la app se explica por qué;
-- con «Suavizar pausa y reanudación»: si el sistema reanuda la canción por su cuenta tras una pausa suave, se oye (antes seguía con el volumen a 0); en segundo plano, pausar y reanudar es inmediato; y una reanudación suave a medias se completa al pasar a segundo plano.
+- con «Suavizar pausa y reanudación»: si el sistema reanuda la canción por su cuenta tras una pausa suave, se oye (antes seguía con el volumen a 0); en segundo plano, pausar y reanudar es inmediato; y una reanudación suave a medias se completa al pasar a segundo plano;
+- con mezcla al saltar, mezcla cruzada y fundidos activados, en segundo plano «siguiente» y el fin de canción no se mezclan ni empiezan casi en silencio (antes la nueva entraba a 0,01), y con la app abierta siguen igual.
 
-13 comprobaciones.
+16 comprobaciones.
 
 ```bash
 cd tests/playback && NODE_PATH=/opt/node-tools/node_modules node background-e2e.cjs
