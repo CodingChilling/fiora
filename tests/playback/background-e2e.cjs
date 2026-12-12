@@ -115,6 +115,39 @@ const STREAM = 'https://musica.example/'; // canciones «de la nube» servidas p
   const toast = await page.innerText('#toasts');
   check(/La reproducción se detuvo/.test(toast), `5. Al volver a la app se explica por qué se paró («${toast.trim().split('\n').pop()}»)`);
 
+  // --- 6. «Suavizar pausa y reanudación» activado
+  const soft = async fn => page.evaluate(fn);
+  await page.evaluate(async () => { const st = await import('./js/store.js'); st.S.settings.fx = { ...(st.S.settings.fx || {}), pause: true }; });
+  await titles(['Uno', 'Dos']);
+  await until(async () => { const pl = await import('./js/player.js'); return pl.P.current?.title === 'Uno' && !pl.P.audio.paused && pl.P.audio.currentTime > 0.3; });
+  // con la app visible: pausa suave (baja a 0 y se pausa) y el sistema la reanuda por su cuenta
+  await soft(async () => (await import('./js/player.js')).pause());
+  await until(async () => (await import('./js/player.js')).P.audio.paused, null, 3000);
+  const native = await soft(async () => { const pl = await import('./js/player.js'); const v0 = pl.P.audio.volume; await pl.P.audio.play(); await new Promise(r => setTimeout(r, 600)); return { v0, v: pl.P.audio.volume, playing: !pl.P.audio.paused }; });
+  check(native.v0 < 0.05 && native.playing && native.v > 0.99, `6. Tras una pausa suave, si el sistema reanuda la canción por su cuenta, se oye (volumen ${native.v0.toFixed(2)} → ${native.v.toFixed(2)})`);
+  // en segundo plano: pausa y reanudación al momento, sin depender del temporizador
+  await hide(true);
+  const bg = await soft(async () => {
+    const pl = await import('./js/player.js');
+    pl.pause(); const pausedNow = pl.P.audio.paused;
+    await pl.resume(); const vNow = pl.P.audio.volume;
+    return { pausedNow, vNow, playing: !pl.P.audio.paused };
+  });
+  check(bg.pausedNow && bg.playing && bg.vNow > 0.99, `   En segundo plano, pausar y reanudar (auriculares, pantalla de bloqueo) es inmediato y suena a su volumen (${bg.vNow.toFixed(2)})`);
+  // si pasa a segundo plano a mitad de una reanudación suave, se termina ya
+  await hide(false);
+  const mid = await soft(async () => {
+    const pl = await import('./js/player.js');
+    pl.pause(); await new Promise(r => setTimeout(r, 600));
+    pl.resume(); await new Promise(r => setTimeout(r, 60));
+    const during = pl.P.audio.volume;
+    window.__hidden = true; document.dispatchEvent(new Event('visibilitychange'));
+    return { during, after: pl.P.audio.volume };
+  });
+  check(mid.during < 0.9 && mid.after > 0.99, `   Si se pasa a segundo plano a mitad de la reanudación suave, el volumen vuelve ya (${mid.during.toFixed(2)} → ${mid.after.toFixed(2)})`);
+  await hide(false);
+  await soft(async () => { const st = await import('./js/store.js'); st.S.settings.fx = { ...(st.S.settings.fx || {}), pause: false }; (await import('./js/player.js')).pause(); });
+
   check(!errs.length, 'Sin errores de JavaScript' + (errs.length ? `: ${errs.join(' | ')}` : ''));
   await b.close();
   console.log(`\n${ok} comprobaciones correctas, ${fails} fallos`);

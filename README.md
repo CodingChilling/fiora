@@ -366,7 +366,7 @@ Pruebas en [`tests/audio`](tests/audio/README.md).
 | --- | --- |
 | Transición entre canciones | «Una tras otra» o «Mezcla cruzada» (de 1 a 12 s): el final de una canción suena a la vez que el principio de la siguiente, con curvas de potencia constante |
 | Fundido de entrada / de salida | De 0 a 10 s al empezar y al acabar cada canción. Dependen de la posición: al buscar o volver atrás, el volumen siempre es el correcto |
-| Suavizar pausa y reanudación | Un fundido de 0,35 s en vez de un corte |
+| Suavizar pausa y reanudación | Un fundido de 0,35 s en vez de un corte. En segundo plano (pantalla bloqueada, auriculares) se pausa y reanuda al momento, y si el sistema reanuda la canción por su cuenta tras una pausa suave, vuelve a su volumen |
 | Mezclar también al saltar de canción | Al pulsar siguiente o anterior, la que suena se desvanece (hasta 3 s con mezcla cruzada, 1 s si no) |
 
 - **Volumen de Fiora**: cada dispositivo guarda el suyo y no se copia por la cuenta (antes sí, y un móvil podía quedarse sonando bajo con el volumen elegido en el ordenador, sin barra para subirlo). Se cambia en «Reproduciendo» y, en pantallas anchas, también en la barra inferior. Multiplica el volumen del sistema: al 100 % suena como cualquier otra app. En iPhone y iPad no hay barra, porque la página no puede cambiar el volumen.

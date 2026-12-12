@@ -29,9 +29,10 @@ cd tests/playback && NODE_PATH=/opt/node-tools/node_modules node playback-e2e.cj
 - una canción añadida a tu cola sustituye a la preparada;
 - con canciones de la nube y el móvil diciendo «sin conexión», pasa a la siguiente en vez de pararse;
 - el estado de los controles del sistema (`playbackState`) es el correcto;
-- si la reproducción se para de verdad, al volver a la app se explica por qué.
+- si la reproducción se para de verdad, al volver a la app se explica por qué;
+- con «Suavizar pausa y reanudación»: si el sistema reanuda la canción por su cuenta tras una pausa suave, se oye (antes seguía con el volumen a 0); en segundo plano, pausar y reanudar es inmediato; y una reanudación suave a medias se completa al pasar a segundo plano.
 
-10 comprobaciones.
+13 comprobaciones.
 
 ```bash
 cd tests/playback && NODE_PATH=/opt/node-tools/node_modules node background-e2e.cjs

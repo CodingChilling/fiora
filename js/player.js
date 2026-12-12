@@ -435,17 +435,29 @@ export function toggle() {
   audio.paused || pausing ? resume() : pause();
 }
 
-// Pausa y reanudación, con un fundido corto si está activado en los ajustes.
+// Pausa y reanudación, con un fundido corto si está activado en los ajustes. En segundo plano no hay
+// fundido (nadie lo ve y los temporizadores van a trompicones): se pausa y se reanuda al momento.
 let pausing = 0;
+const softPause = () => fades.settings().pause && fades.volumeControl() && document.visibilityState !== 'hidden';
+/**
+ * El fundido de pausa deja el volumen en 0. Si la canción vuelve a sonar sin pasar por resume() (el
+ * sistema la reanuda tras una llamada o una notificación, los auriculares, el propio navegador), el
+ * volumen tiene que volver: si no, suena «en silencio». Sin fundido en curso, la ganancia es la normal.
+ */
+function heal() {
+  const f = fx.get(audio);
+  if (!f || f.ramp || pausing || audio.paused || f.g >= 1) return;
+  f.g = 1; setVol(audio);
+}
 export function pause() {
   for (const o of [...outgoing]) stopEl(o);         // una mezcla a medias se resuelve: queda la canción nueva
   if (audio.paused) return;
   const el = audio, tok = ++pausing;
-  if (!fades.settings().pause || !fades.volumeControl()) { pausing = 0; return el.pause(); }
+  if (!softPause()) { pausing = 0; fadeTo(el, 1, 0); return el.pause(); }
   fadeTo(el, 0, fades.PAUSE_SECS).then(ok => { if (ok && tok === pausing && el === audio) { pausing = 0; el.pause(); } });
 }
 export function resume() {
-  const el = audio, soft = fades.settings().pause && fades.volumeControl();
+  const el = audio, soft = softPause();
   pausing = 0;
   if (!fx.has(el)) fx.set(el, fresh(P.current));
   if (!soft) { fadeTo(el, 1, 0); return el.play().catch(onError); }
@@ -603,7 +615,8 @@ const handlers = [];
 const listen = (name, fn) => handlers.push([name, fn]);
 listen('ended', () => { if (sess) sess.done = true; next(true); });
 const playbackState = v => { try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = v; } catch { /* no admitido */ } };
-listen('play', () => { errors = 0; restored = null; run(); playbackState('playing'); emit('state'); });
+listen('play', () => { errors = 0; restored = null; heal(); run(); playbackState('playing'); emit('state'); });
+listen('playing', heal);
 listen('pause', () => { playbackState('paused'); saveLast(true); emit('state'); });
 listen('waiting', () => emit('state'));
 listen('playing', () => emit('state'));
@@ -641,6 +654,7 @@ listen('timeupdate', () => {
     radioClock.id = t.id; radioClock.last = now;
     emit('radio-time', { track: t, secs: radioClock.secs });
   }
+  heal();
   tick();                                  // fundidos y mezcla cruzada (también si el temporizador va lento en segundo plano)
   if (!audio.paused) saveLast();           // por dónde va (como mucho cada 5 s)
   emit('time');
@@ -712,7 +726,14 @@ export async function restoreLast() {
 on('track', t => { if (restored && restored.id !== t?.id) restored = null; if (!restored) saveLast(true, 0); });
 on('personal-cleared', () => { db.del('kv', LAST).catch(() => {}); });   // otra cuenta en este dispositivo
 addEventListener('pagehide', () => saveLast(true));
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveLast(true); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden') return;
+  saveLast(true);
+  // Una pausa o reanudación suave a medias se termina ya (en segundo plano el temporizador no es fiable).
+  const f = fx.get(audio);
+  if (pausing) { const el = audio; pausing = 0; if (f?.ramp) { const r = f.ramp; f.ramp = null; r.done(false); } el.pause(); }
+  else if (f?.ramp && f.ramp.to === 1) { const r = f.ramp; f.ramp = null; f.g = 1; setVol(audio); r.done(true); }
+});
 
 // --- Controles del sistema (pantalla de bloqueo, auriculares) --------------
 async function updateMediaSession(t) {
