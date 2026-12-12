@@ -3661,6 +3661,7 @@ async function start() {
   await rdata.init();                    // Explorar: favoritas, colecciones, pasaporte y preferencias                   // playlists: datos nuevos, cola pendiente y sincronización con Supabase
   addEventListener('hashchange', route);
   await route();
+  await player.restoreLast().catch(e => console.warn('No se pudo recuperar la última canción', e));   // en pausa, donde se quedó
   if (linked === 'confirmed') toast('Correo confirmado. Sesión iniciada');
   if (linked === 'recovery') {
     const pw = await ask({ title: 'Nueva contraseña', text: 'Elige la contraseña que usarás a partir de ahora.', placeholder: 'Contraseña nueva', ok: 'Cambiar', type: 'password' });

@@ -1,6 +1,6 @@
 // Reproductor: cola, aleatorio, repetición, fundidos, mezcla cruzada y Media Session.
 import * as db from './db.js';
-import { S, emit, countPlay, countSkip, countDone, countNext, saveTrack, saveKV } from './store.js';
+import { S, emit, on, countPlay, countSkip, countDone, countNext, saveTrack, saveKV } from './store.js';
 import { coverUrl } from './library.js';
 import { objectUrl, configured } from './cloud.js';
 import { songRadio } from './recs.js';
@@ -220,6 +220,7 @@ const radioClock = { id: null, secs: 0, last: 0 };   // tiempo real de escucha d
 function settle() {
   const s = sess; sess = null;
   if (!s || !S.tracks.has(s.id) || s.error) return;
+  if (s.restored && s.max - s.start < 5) return;     // la que quedó en pausa al abrir la app y no se llegó a escuchar
   if (s.done || (s.dur && s.max / s.dur > 0.9)) countDone(s.id);
   else if (s.max < 30 && (!s.dur || s.max / s.dur < 0.5)) countSkip(s.id);
 }
@@ -289,12 +290,14 @@ async function load(autoplay = true, opts = {}) {
     used = el;
     setVol(el);
     if (!ready1) el.src = src;
+    if (opts.at > 0) el.addEventListener('loadedmetadata', () => { try { if (opts.at < el.duration - 2) el.currentTime = opts.at; } catch { /* sin búsqueda */ } }, { once: true });
     ready = token;
     run();
     if (autoplay) await el.play();
     if (spatialRoute) guard(token);
   } catch (e) {
     if (token !== loadToken || e?.name === 'AbortError') return;
+    if (opts.restore) { curSrc = ''; emit('state'); return; }   // al abrir la app: sin avisos (se vuelve a intentar al darle al play)
     if (used && used !== audio) return;      // falló la ruta espacial y la canción ya sigue por la normal
     // El navegador no deja arrancar un segundo elemento sin un toque: se repite sin solapar.
     if (overlap && e?.name === 'NotAllowedError') return load(autoplay, { ...opts, cross: 0, auto: true });
@@ -428,7 +431,7 @@ export function jumpUser(i, opts = {}) {
 
 export function toggle() {
   if (!P.current) return;
-  if (!audio.src) return load();
+  if (!audio.src) return load(true, restored?.id === P.current.id ? { at: restored.pos } : {});
   audio.paused || pausing ? resume() : pause();
 }
 
@@ -600,11 +603,16 @@ const handlers = [];
 const listen = (name, fn) => handlers.push([name, fn]);
 listen('ended', () => { if (sess) sess.done = true; next(true); });
 const playbackState = v => { try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = v; } catch { /* no admitido */ } };
-listen('play', () => { errors = 0; run(); playbackState('playing'); emit('state'); });
-listen('pause', () => { playbackState('paused'); emit('state'); });
+listen('play', () => { errors = 0; restored = null; run(); playbackState('playing'); emit('state'); });
+listen('pause', () => { playbackState('paused'); saveLast(true); emit('state'); });
 listen('waiting', () => emit('state'));
 listen('playing', () => emit('state'));
-listen('error', () => { if (audio.src && P.current) onError(audio.error); });
+listen('error', () => {
+  if (!audio.src || !P.current) return;
+  // La recuperada al abrir la app aún no se ha tocado: sin avisos. Se vacía para volver a cargarla al darle al play.
+  if (restored?.id === P.current.id && audio.paused) { curSrc = ''; audio.removeAttribute('src'); emit('state'); return; }
+  onError(audio.error);
+});
 listen('loadedmetadata', () => {
   const t = P.current;
   if (t && !t.radio && !t.duration && Number.isFinite(audio.duration)) {
@@ -634,6 +642,7 @@ listen('timeupdate', () => {
     emit('radio-time', { track: t, secs: radioClock.secs });
   }
   tick();                                  // fundidos y mezcla cruzada (también si el temporizador va lento en segundo plano)
+  if (!audio.paused) saveLast();           // por dónde va (como mucho cada 5 s)
   emit('time');
   if ('mediaSession' in navigator && Number.isFinite(audio.duration) && audio.duration > 0) {
     try {
@@ -660,6 +669,51 @@ export function prepareSpatial() {
   return el;
 }
 
+// --- Última canción (solo en este dispositivo) ----------------------------------
+// Se guarda la canción que suena y por dónde va, para que al volver a abrir Fiora aparezca en pausa en
+// ese punto. Nada más: ni la cola ni el historial. No se sube a la cuenta. Las de la biblioteca se
+// guardan por su id; una emisora o una canción de Explorar, con sus datos públicos (título, dirección…).
+const LAST = 'last-play';
+let lastSaved = 0;
+let restored = null;       // {id, pos} de la canción recuperada al abrir, hasta que empieza a sonar
+function lastEntry(at = null) {
+  const t = P.current;
+  if (!t) return null;
+  let pos = at ?? (t.radio || !Number.isFinite(audio.currentTime) ? 0 : Math.floor(audio.currentTime));
+  if (restored?.id === t.id && audio.paused && pos < 1) pos = restored.pos;   // aún no ha cargado: se conserva el punto
+  if (S.tracks.has(t.id)) return { id: t.id, pos, at: Date.now() };
+  const track = {};
+  for (const [k, v] of Object.entries(t)) if (['string', 'number', 'boolean'].includes(typeof v) && String(v).length < 2000) track[k] = v;
+  return { id: t.id, pos, at: Date.now(), track };
+}
+function saveLast(force = false, at = null) {
+  if (!force && Date.now() - lastSaved < 5000) return;
+  lastSaved = Date.now();
+  const e = lastEntry(at);
+  if (e) db.put('kv', LAST, e).catch(() => {});
+}
+/** Al abrir la app: la última canción, en pausa y en el punto donde se quedó. */
+export async function restoreLast() {
+  if (P.current) return false;
+  const e = await db.get('kv', LAST).catch(() => null);
+  if (!e?.id) return false;
+  const t = S.tracks.get(e.id) || (e.track?.id === e.id && (e.track.url || e.track.radio) ? e.track : null);
+  if (!t || P.current) return false;
+  P.queue = [t]; P.index = 0; P.now = t; P.fromUser = false; P.autoFrom = -1; P.ctx = null; original = null;
+  emit('queue');
+  const pos = t.radio ? 0 : Math.max(0, +e.pos || 0);
+  restored = { id: t.id, pos };
+  const run = load(false, { restore: true, at: pos });
+  if (sess) { sess.restored = true; sess.start = pos; sess.max = pos; }
+  await run;
+  emit('state');
+  return true;
+}
+on('track', t => { if (restored && restored.id !== t?.id) restored = null; if (!restored) saveLast(true, 0); });
+on('personal-cleared', () => { db.del('kv', LAST).catch(() => {}); });   // otra cuenta en este dispositivo
+addEventListener('pagehide', () => saveLast(true));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveLast(true); });
+
 // --- Controles del sistema (pantalla de bloqueo, auriculares) --------------
 async function updateMediaSession(t) {
   if (!('mediaSession' in navigator) || !t) return;
@@ -672,7 +726,7 @@ async function updateMediaSession(t) {
 if ('mediaSession' in navigator) {
   const ms = navigator.mediaSession;
   const set = (a, fn) => { try { ms.setActionHandler(a, fn); } catch { /* acción no admitida */ } };
-  set('play', () => { if (P.current) audio.getAttribute('src') ? resume() : load(); });
+  set('play', () => { if (P.current) audio.getAttribute('src') ? resume() : load(true, restored?.id === P.current.id ? { at: restored.pos } : {}); });
   set('pause', pause);
   set('previoustrack', prev);
   set('nexttrack', () => next(false));

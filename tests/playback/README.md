@@ -13,6 +13,16 @@ Necesita los servidores de prueba (ver `tests/playlists/README.md`): la app en :
 cd tests/playback && NODE_PATH=/opt/node-tools/node_modules node playback-e2e.cjs
 ```
 
+`resume-e2e.cjs` (la app en :8765 y el emulador de radios en :8767) comprueba la **última canción** guardada en el dispositivo:
+- al volver a abrir aparece en pausa donde se quedó, y al darle al play sigue desde ahí;
+- también si se cerró mientras sonaba, y con emisoras;
+- al cambiar de canción se guarda la nueva, desde su principio;
+- no cuenta como escucha ni como salto, y no va a la cuenta;
+- si no se puede cargar, aparece sin avisos de error;
+- si la canción ya no está en la biblioteca, no aparece.
+
+13 comprobaciones.
+
 `background-e2e.cjs` (solo necesita la app en :8765) comprueba el **cambio de canción en segundo plano**, con la página oculta y el estado de conexión simulados:
 - la siguiente se prepara antes de que acabe la que suena;
 - con la app oculta y la base de datos de los audios ocupada 4 s, la siguiente empieza en unos milisegundos (antes del arreglo, más de 3 s de silencio);
