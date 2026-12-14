@@ -223,3 +223,91 @@ export function monthRecap(histDays = {}, habitDays = {}, month) {
     best: best ? { key: best, min: Math.round(histDays[best][1] / 60), plays: histDays[best][0] } : null,
     genre: Object.entries(g).sort((a, b) => b[1] - a[1])[0]?.[0] || null, sessions, longest, radioMin: Math.round(radio / 60), countries: cc.size, newTracks: fresh };
 }
+
+// ------------------------------------------------- resúmenes estilo «wrapped»
+/** Años con escuchas, del más reciente al más antiguo. */
+export const yearsWithData = (histDays = {}) => [...new Set(monthsWithData(histDays).map(m => m.slice(0, 4)))];
+/** El periodo anterior: el mes de antes (`AAAA-MM`) o el año de antes (`AAAA`). */
+export function prevPeriod(p) {
+  if (p.length === 4) return String(+p - 1);
+  const [y, m] = p.split('-').map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+/** Minutos, escuchas y días con música de un periodo (mes o año). */
+const periodTotals = (histDays, p) => {
+  const keys = Object.keys(histDays).filter(k => k.startsWith(p) && histDays[k]?.[0] > 0).sort();
+  return { keys, plays: sum(keys.map(k => histDays[k][0])), min: Math.round(sum(keys.map(k => histDays[k][1])) / 60) };
+};
+// Perfiles posibles. Cada uno tiene una medida y el umbral a partir del cual «encaja»; gana el que
+// más lo supera. Solo se usan contadores que ya existen; si no hay datos suficientes, «melomano».
+const PERSONA_RULES = [
+  ['noctambulo', r => (r.slotsTotal >= 10 ? (r.slots[0] + r.slots[1] + r.slots[7]) / r.slotsTotal : 0), 0.35],
+  ['madrugador', r => (r.slotsTotal >= 10 ? r.slots[2] / r.slotsTotal : 0), 0.22],
+  ['explorador', r => (r.habitPlays >= 10 ? r.newTracks / r.habitPlays : 0), 0.3],
+  ['fiel', r => (r.habitPlays >= 20 ? r.repeats / r.habitPlays : 0), 0.85],
+  ['maratoniano', r => (r.sessions >= 3 ? r.avgSession : 0), 50],
+  ['inquieto', r => (r.done + r.skips >= 10 ? r.skips / (r.done + r.skips) : 0), 0.35],
+  ['viajero', r => r.countries.length, 4],
+  ['constante', r => (r.elapsed >= 7 ? r.days / r.elapsed : 0), 0.85],
+];
+/**
+ * Todo lo que se sabe de un mes (`AAAA-MM`) o de un año (`AAAA`), solo con lo que Fiora ya guarda.
+ * `today` (AAAA-MM-DD) recorta los días «posibles» si el periodo está en curso.
+ */
+export function periodRecap(histDays = {}, habitDays = {}, period, today = dayKey()) {
+  const year = period.length === 4, [y, mo] = period.split('-').map(Number);
+  const { keys, plays, min } = periodTotals(histDays, period);
+  const total = year ? (new Date(y, 1, 29).getDate() === 29 ? 366 : 365) : new Date(y, mo, 0).getDate();
+  const running = today.startsWith(period);
+  const elapsed = !running ? total : year ? Math.round((noon(new Date(`${today}T12:00:00`)) - noon(new Date(y, 0, 1))) / DAY) + 1 : +today.slice(8, 10);
+  const minOf = k => Math.round(histDays[k][1] / 60);
+  const best = keys.slice().sort((a, b) => histDays[b][1] - histDays[a][1])[0] || null;
+  // racha más larga dentro del periodo
+  let streak = 0, run = 0, last = null;
+  for (const k of keys) {
+    const t = noon(new Date(`${k}T12:00:00`)).getTime();
+    run = last !== null && Math.round((t - last) / DAY) === 1 ? run + 1 : 1;
+    streak = Math.max(streak, run); last = t;
+  }
+  const weekday = Array(7).fill(0);
+  for (const k of keys) weekday[monday(new Date(`${k}T12:00:00`))] += minOf(k);
+  // serie: minutos de cada día del mes, o de cada mes del año
+  const series = year ? Array(12).fill(0) : Array(total).fill(0);
+  for (const k of keys) series[year ? +k.slice(5, 7) - 1 : +k.slice(8, 10) - 1] += year ? histDays[k][1] / 60 : minOf(k);
+  for (let i = 0; i < series.length; i++) series[i] = Math.round(series[i]);
+  // hábitos del periodo (pueden no existir si nunca se activaron)
+  const slots = Array(8).fill(0), g = {}, rc = {}, ss = [];
+  let newTracks = 0, newArtists = 0, comebacks = 0, repeats = 0, done = 0, skips = 0, longSongs = 0, habitPlays = 0, radio = 0;
+  for (const [k, d] of Object.entries(habitDays)) {
+    if (!k.startsWith(period) || !d) continue;
+    (d.h || []).forEach((n, i) => { if (i < 8) slots[i] += n || 0; });
+    for (const [x, n] of Object.entries(d.g || {})) g[x] = (g[x] || 0) + n;
+    for (const [c, s] of Object.entries(d.rc || {})) rc[c] = (rc[c] || 0) + s;
+    ss.push(...(d.ss || []));
+    newTracks += d.nw || 0; newArtists += d.na || 0; comebacks += d.bk || 0; repeats += d.rp || 0;
+    done += d.dn || 0; skips += d.sk || 0; longSongs += d.lg || 0; habitPlays += d.p || 0; radio += d.rs || 0;
+  }
+  const gTotal = sum(Object.values(g));
+  const genres = Object.entries(g).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, n]) => ({ name, n, share: gTotal ? n / gTotal : 0 }));
+  const slotsTotal = sum(slots), prev = periodTotals(histDays, prevPeriod(period));
+  const first = Object.keys(histDays).filter(k => histDays[k]?.[0] > 0).sort()[0] || '9999';
+  const startOk = year ? `${prevPeriod(period)}-01-31` : `${prevPeriod(period)}-07`;
+  const r = {
+    period, year, days: keys.length, total, elapsed, running, plays, min,
+    best: best ? { key: best, min: minOf(best), plays: histDays[best][0] } : null,
+    streak, weekday, topWeekday: min ? weekday.indexOf(Math.max(...weekday)) : -1, series,
+    topIndex: min ? series.indexOf(Math.max(...series)) : -1,
+    slots, slotsTotal, topSlot: slotsTotal ? slots.indexOf(Math.max(...slots)) : -1,
+    genres, newTracks, newArtists, comebacks, repeats, done, skips, longSongs, habitPlays,
+    sessions: ss.length, longest: ss.length ? Math.max(...ss) : 0, avgSession: ss.length ? Math.round(sum(ss) / ss.length) : 0,
+    radioMin: Math.round(radio / 60),
+    countries: Object.entries(rc).sort((a, b) => b[1] - a[1]).map(([cc, s]) => ({ cc, min: Math.round(s / 60) })),
+    prev: { period: prevPeriod(period), min: prev.min, plays: prev.plays, days: prev.keys.length },
+    // solo se compara si ya había música desde el principio del periodo anterior (si Fiora se empezó a
+    // usar a mitad, la comparación engañaría)
+    change: prev.min && first <= startOk ? Math.round(((min - prev.min) / prev.min) * 100) : null,
+  };
+  const scored = PERSONA_RULES.map(([id, f, th]) => ({ id, v: f(r), score: f(r) / th })).filter(p => p.score >= 1).sort((a, b) => b.score - a.score);
+  r.persona = scored[0] ? { id: scored[0].id, v: scored[0].v } : { id: 'melomano', v: r.plays };
+  return r;
+}

@@ -1,0 +1,502 @@
+// Resúmenes del mes y del año a pantalla completa, por diapositivas (como unas «stories»).
+// Cada mes tiene un estilo propio (12 en total, y el año siguiente se reparten de otra forma) y el
+// resumen del año usa uno especial. Los números salen de stats-extra.js (periodRecap): solo lo que
+// Fiora ya guarda, sin registrar nada nuevo. La imagen para compartir se dibuja en este dispositivo.
+import * as X from './stats-extra.js';
+import { countryName, flag } from './radio.js';
+
+// ----------------------------------------------------------------- estilos
+// bg: fondo (degradado), fg: texto, a/b/c: acentos. `serif`/`mono` cambian la letra de la imagen.
+export const THEMES = [
+  { id: 'neon', name: 'Neón', bg: ['#0a0216', '#22053d'], fg: '#fdf4ff', a: '#ff2bd6', b: '#21f3ff', c: '#ffe66d' },
+  { id: 'riso', name: 'Risografía', bg: ['#f5eddc', '#efe3c9'], fg: '#1d1a3a', a: '#ff4f8b', b: '#2f6bff', c: '#ffcf3d' },
+  { id: 'brutal', name: 'Brutalista', bg: ['#ffe600', '#ffe600'], fg: '#111111', a: '#111111', b: '#ff3b00', c: '#ffffff' },
+  { id: 'aurora', name: 'Aurora', bg: ['#030b1f', '#0c1744'], fg: '#ecfffb', a: '#4dffc3', b: '#a66bff', c: '#4db8ff' },
+  { id: 'editorial', name: 'Editorial', bg: ['#f6f1e7', '#efe8d8'], fg: '#141414', a: '#d6261c', b: '#141414', c: '#8a8173', serif: true },
+  { id: 'sunset', name: 'Atardecer', bg: ['#2a0845', '#ff6a3d'], fg: '#fff4e6', a: '#ffd23f', b: '#ff3e8a', c: '#7b2cbf' },
+  { id: 'terminal', name: 'Terminal', bg: ['#010802', '#04160a'], fg: '#8dffa6', a: '#8dffa6', b: '#e6ffe9', c: '#2f7a42', mono: true },
+  { id: 'memphis', name: 'Memphis', bg: ['#fff6e9', '#ffeede'], fg: '#1b1b3a', a: '#ff5fa2', b: '#2ec4b6', c: '#ffbf1f' },
+  { id: 'vinyl', name: 'Vinilo', bg: ['#140d08', '#2c1b10'], fg: '#f6e7d0', a: '#e9a83b', b: '#c2412d', c: '#6b4a2b' },
+  { id: 'glass', name: 'Cristal', bg: ['#4b1fd1', '#ff4f9a'], fg: '#ffffff', a: '#ffffff', b: '#ffe66d', c: '#5ff2ff' },
+  { id: 'bauhaus', name: 'Bauhaus', bg: ['#f1ebdd', '#ebe3d1'], fg: '#161616', a: '#e5372b', b: '#1d4fd8', c: '#f6b90d' },
+  { id: 'chrome', name: 'Cromo', bg: ['#07080c', '#262a36'], fg: '#f4f6ff', a: '#c9d2ff', b: '#ff9be8', c: '#8ff7ff' },
+];
+export const GALA = { id: 'gala', name: 'Gala', bg: ['#080604', '#1e150a'], fg: '#fff6e0', a: '#f5c451', b: '#fff1c1', c: '#a8782a', serif: true };
+/** El estilo de un periodo: el año siempre «gala»; cada mes, uno distinto (y el año siguiente se desplazan). */
+export function themeFor(period) {
+  if (period.length === 4) return GALA;
+  const [y, m] = period.split('-').map(Number);
+  return THEMES[(m - 1 + y) % 12];
+}
+
+// ------------------------------------------------------------------- textos
+const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const DAYS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+const SLOT = i => `${i * 3}:00–${i * 3 + 3}:00`;
+const n = v => Number(v).toLocaleString('es');
+const dec = v => Number(v).toLocaleString('es', { maximumFractionDigits: 1 });
+const mins = m => (m >= 120 ? `${dec(m / 60)} h` : `${m} min`);
+const pctOf = v => Math.round(v * 100);
+const periodName = p => (p.length === 4 ? p : `${MONTHS[+p.slice(5, 7) - 1]} de ${p.slice(0, 4)}`);
+const shortName = p => (p.length === 4 ? `tu ${p}` : MONTHS[+p.slice(5, 7) - 1]);
+const dayName = k => new Date(`${k}T12:00:00`).toLocaleDateString('es', { day: 'numeric', month: 'long' });
+
+export const PERSONAS = {
+  noctambulo: { name: 'Alma nocturna', text: v => `El ${pctOf(v)} % de tus canciones sonó entre las 21:00 y las 6:00. La noche es tuya.` },
+  madrugador: { name: 'Pájaro madrugador', text: v => `El ${pctOf(v)} % de tus canciones sonó entre las 6:00 y las 9:00. Música antes que café.` },
+  explorador: { name: 'Espíritu explorador', text: v => `El ${pctOf(v)} % de lo que escuchaste era nuevo para ti. Siempre buscando.` },
+  fiel: { name: 'Corazón fiel', text: v => `El ${pctOf(v)} % de tus escuchas fueron canciones que ya conocías. Lo bueno se repite.` },
+  maratoniano: { name: 'Modo maratón', text: v => `Tus sesiones duraron de media ${mins(v)}. Darle al play y no parar.` },
+  inquieto: { name: 'Mente inquieta', text: v => `Saltaste el ${pctOf(v)} % de las canciones. Buscando la perfecta.` },
+  viajero: { name: 'Trotamundos', text: v => `La radio te llevó a ${v} países sin salir de casa.` },
+  constante: { name: 'Ritmo constante', text: v => `Pusiste música el ${pctOf(v)} % de los días. Ni uno sin banda sonora.` },
+  melomano: { name: 'Pura melomanía', text: v => `${n(v)} canciones y ninguna etiqueta que te encierre.` },
+};
+
+const DUR = 6500;                 // milisegundos por diapositiva
+let CSS_READY = null;
+/** La hoja de estilos se carga la primera vez (no pesa en el arranque de la app). */
+function loadCss() {
+  if (!CSS_READY) {
+    CSS_READY = new Promise(res => {
+      if (document.querySelector('link[data-wr-css]')) return res();
+      const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'css/wrapped.css' });
+      l.dataset.wrCss = ''; l.onload = l.onerror = () => res(); document.head.append(l);
+    });
+  }
+  return CSS_READY;
+}
+
+// ---------------------------------------------------------- diapositivas
+/**
+ * Construye las diapositivas de un periodo. `extra` trae lo que no es del periodo:
+ * { topTrack: {title, artist, plays}, topArtist: {name, plays}, creature: {name, sub, color} }.
+ */
+export function buildSlides(r, extra = {}, esc = s => s) {
+  const P = r.period, name = shortName(P), full = periodName(P), prevName = periodName(r.prev.period);
+  const k = (i, t) => `<p class="wr-k" style="--i:${i}">${esc(t)}</p>`;
+  const big = (i, html, cls = '') => `<p class="wr-big ${cls}" style="--i:${i}">${html}</p>`;
+  const t = (i, html) => `<p class="wr-t" style="--i:${i}">${html}</p>`;
+  const count = v => `<span data-n="${v}">${n(v)}</span>`;
+  const S = [];
+  const add = (id, body, label) => S.push({ id, body, label });
+
+  // 1. portada
+  add('intro', `${k(0, r.year ? 'Fiora presenta' : 'Tu resumen de')}
+    <h2 class="wr-title" style="--i:1">${esc(r.year ? P : MONTHS[+P.slice(5, 7) - 1])}</h2>
+    ${r.year ? t(2, 'Un año entero de música, en unas pocas pantallas.') : t(2, esc(P.slice(0, 4)))}
+    ${r.running ? `<p class="wr-note" style="--i:3">${r.year ? 'El año' : 'El mes'} sigue en curso: los números cuentan hasta hoy.</p>` : ''}
+    <p class="wr-hint" style="--i:4">Toca a la derecha para avanzar</p>`, `Portada: ${full}`);
+
+  // 2. minutos
+  const equiv = r.min >= 1440 ? `eso son <b>${dec(r.min / 1440)} días</b> enteros sin parar` : r.min >= 120 ? `eso son <b>${dec(r.min / 60)} horas</b> de música` : `en <b>${n(r.plays)}</b> ${r.plays === 1 ? 'canción' : 'canciones'}`;
+  add('minutes', `${k(0, r.year ? 'Este año has escuchado' : `En ${name} has escuchado`)}
+    ${big(1, count(r.min), 'wr-num')}<p class="wr-u" style="--i:2">minutos</p>${t(3, equiv)}
+    ${r.year ? '' : `<div class="wr-cal" style="--i:4" aria-hidden="true">${calendar(r)}</div>`}
+    ${t(5, `Con música <b>${n(r.days)}</b> de ${n(r.elapsed)} días${r.plays ? ` · <b>${n(r.plays)}</b> canciones` : ''}`)}`,
+  `${n(r.min)} minutos de música en ${n(r.days)} días`);
+
+  // 3. el año mes a mes
+  if (r.year && r.topIndex >= 0) {
+    const mx = Math.max(1, ...r.series);
+    add('months', `${k(0, 'Tu año, mes a mes')}${big(1, esc(MONTHS[r.topIndex]), 'wr-word')}
+      ${t(2, `fue tu mes más musical: <b>${mins(r.series[r.topIndex])}</b>`)}
+      <div class="wr-bars" style="--i:3" aria-hidden="true">${r.series.map((v, i) => `<span class="${i === r.topIndex ? 'top' : ''}" style="--h:${(v / mx) * 100}%;--j:${i}"><i></i><small>${MONTHS[i][0].toUpperCase()}</small></span>`).join('')}</div>`,
+    `Tu mes con más música: ${MONTHS[r.topIndex]}`);
+  }
+
+  // 4. comparado con el periodo anterior
+  if (r.change !== null) {
+    const up = r.change > 0, same = r.change === 0, mx = Math.max(r.min, r.prev.min, 1);
+    add('compare', `${k(0, `Comparado con ${r.year ? r.prev.period : MONTHS[+r.prev.period.slice(5, 7) - 1]}`)}
+      ${big(1, same ? '=' : `${up ? '+' : '−'}${count(Math.abs(r.change))}<small>%</small>`, 'wr-num')}
+      ${t(2, same ? 'Exactamente la misma música. Precisión suiza.' : up ? 'más música. Vas a más.' : 'menos música. También hace falta silencio.')}
+      <div class="wr-vs" style="--i:3" aria-hidden="true">
+        <span style="--w:${(r.prev.min / mx) * 100}%"><small>${esc(prevName)}</small><i></i><b>${mins(r.prev.min)}</b></span>
+        <span class="now" style="--w:${(r.min / mx) * 100}%"><small>${esc(full)}</small><i></i><b>${mins(r.min)}</b></span></div>`,
+    `${same ? 'Igual que' : `${Math.abs(r.change)} % ${up ? 'más' : 'menos'} que`} en ${prevName}`);
+  }
+
+  // 5. día récord y racha
+  if (r.best) {
+    add('record', `${k(0, 'Tu día récord')}${big(1, esc(dayName(r.best.key)), 'wr-word')}
+      ${t(2, `<b>${mins(r.best.min)}</b> y <b>${n(r.best.plays)}</b> ${r.best.plays === 1 ? 'canción' : 'canciones'} en un solo día`)}
+      ${r.streak > 1 ? `<div class="wr-stamp" style="--i:3"><b data-n="${r.streak}">${n(r.streak)}</b><span>días seguidos<br>con música</span></div>` : ''}`,
+    `Día récord: ${dayName(r.best.key)}`);
+  }
+
+  // 6. tu momento del día (o tu día de la semana)
+  if (r.slotsTotal) {
+    const mx = Math.max(1, ...r.slots);
+    add('clock', `${k(0, 'Tu momento')}${big(1, esc(SLOT(r.topSlot)), 'wr-word')}
+      ${t(2, `es cuando más suena Fiora: <b>${pctOf(r.slots[r.topSlot] / r.slotsTotal)} %</b> de tus canciones`)}
+      <div class="wr-bars slots" style="--i:3" aria-hidden="true">${r.slots.map((v, i) => `<span class="${i === r.topSlot ? 'top' : ''}" style="--h:${(v / mx) * 100}%;--j:${i}"><i></i><small>${i * 3}h</small></span>`).join('')}</div>
+      ${r.topWeekday >= 0 ? t(4, `Y tu día favorito: <b>el ${DAYS[r.topWeekday]}</b>`) : ''}`,
+    `Tu franja: ${SLOT(r.topSlot)}`);
+  } else if (r.topWeekday >= 0) {
+    const mx = Math.max(1, ...r.weekday);
+    add('clock', `${k(0, 'Tu día de la semana')}${big(1, esc(DAYS[r.topWeekday]), 'wr-word')}
+      ${t(2, `<b>${mins(r.weekday[r.topWeekday])}</b> de música en ${DAYS[r.topWeekday]}`)}
+      <div class="wr-bars" style="--i:3" aria-hidden="true">${r.weekday.map((v, i) => `<span class="${i === r.topWeekday ? 'top' : ''}" style="--h:${(v / mx) * 100}%;--j:${i}"><i></i><small>${DAYS[i][0].toUpperCase()}</small></span>`).join('')}</div>`,
+    `Tu día: ${DAYS[r.topWeekday]}`);
+  }
+
+  // 7. géneros
+  if (r.genres.length) {
+    add('genres', `${k(0, 'Lo que más sonó')}${big(1, esc(r.genres[0].name), 'wr-word')}
+      ${t(2, `<b>${pctOf(r.genres[0].share)} %</b> de tus escuchas`)}
+      <ol class="wr-rank" style="--i:3">${r.genres.map((g, i) => `<li style="--j:${i};--w:${Math.max(4, g.share * 100 / r.genres[0].share)}%"><b>${i + 1}</b><span>${esc(g.name)}</span><i></i><small>${pctOf(g.share)} %</small></li>`).join('')}</ol>`,
+    `Género principal: ${r.genres[0].name}`);
+  }
+
+  // 8. descubrimientos
+  if (r.newTracks || r.newArtists || r.comebacks) {
+    add('discover', `${k(0, r.year ? 'Este año descubriste' : 'Este mes descubriste')}
+      <div class="wr-trio" style="--i:1">
+        <div><b data-n="${r.newTracks}">${n(r.newTracks)}</b><span>${r.newTracks === 1 ? 'canción nueva' : 'canciones nuevas'}</span></div>
+        <div><b data-n="${r.newArtists}">${n(r.newArtists)}</b><span>${r.newArtists === 1 ? 'artista nuevo' : 'artistas nuevos'}</span></div>
+        <div><b data-n="${r.comebacks}">${n(r.comebacks)}</b><span>${r.comebacks === 1 ? 'reencuentro' : 'reencuentros'}</span></div></div>
+      ${t(2, 'Un reencuentro es una canción que llevaba más de 60 días sin sonar.')}`,
+    `${n(r.newTracks)} canciones nuevas y ${n(r.newArtists)} artistas nuevos`);
+  }
+
+  // 9. sesiones
+  if (r.sessions) {
+    const fin = r.done + r.skips ? pctOf(r.done / (r.done + r.skips)) : null;
+    add('sessions', `${k(0, 'Tus sesiones')}${big(1, count(r.sessions), 'wr-num')}<p class="wr-u" style="--i:2">${r.sessions === 1 ? 'sesión' : 'sesiones'} de música</p>
+      <div class="wr-duo" style="--i:3"><div><small>la más larga</small><b>${mins(r.longest)}</b></div><div><small>de media</small><b>${mins(r.avgSession)}</b></div></div>
+      ${fin !== null ? t(4, `Terminaste el <b>${fin} %</b> de las canciones que empezaste`) : ''}`,
+    `${n(r.sessions)} sesiones, la más larga de ${mins(r.longest)}`);
+  }
+
+  // 10. radio
+  if (r.radioMin) {
+    add('radio', `${k(0, 'En la radio')}${big(1, count(r.radioMin), 'wr-num')}<p class="wr-u" style="--i:2">minutos de emisoras</p>
+      ${r.countries.length ? `<ul class="wr-flags" style="--i:3">${r.countries.slice(0, 5).map((c, i) => `<li style="--j:${i}"><span>${flag(c.cc) || '📻'}</span><b>${esc(countryName(c.cc) || c.cc)}</b><small>${mins(c.min)}</small></li>`).join('')}</ul>
+        ${t(4, r.countries.length === 1 ? 'Un país en las ondas.' : `<b>${r.countries.length}</b> países en las ondas.`)}` : ''}`,
+    `${n(r.radioMin)} minutos de radio`);
+  }
+
+  // 11. de siempre (las escuchas por canción no se guardan por mes ni por año)
+  if (extra.topTrack) {
+    add('alltime', `${k(0, 'Y de siempre…')}
+      <div class="wr-disc" style="--i:1" aria-hidden="true"><i></i></div>
+      ${big(2, esc(extra.topTrack.title), 'wr-word wr-song')}${t(3, esc(extra.topTrack.artist || ''))}
+      <p class="wr-note" style="--i:4">Tu canción de siempre: ${n(extra.topTrack.plays)} escuchas en total${extra.topArtist ? ` · tu artista de siempre: <b>${esc(extra.topArtist.name)}</b>` : ''}. Las escuchas por canción no se guardan por mes.</p>`,
+    `Tu canción de siempre: ${extra.topTrack.title}`);
+  }
+
+  // 12. criatura
+  if (extra.creature) {
+    add('creature', `${k(0, 'Tu criatura sonora')}
+      <div class="wr-orb" style="--i:1;--oc:${esc(extra.creature.color || '#fff')}" aria-hidden="true"></div>
+      ${big(2, esc(extra.creature.name), 'wr-word')}${t(3, esc(extra.creature.sub || ''))}`,
+    `Tu criatura: ${extra.creature.name}`);
+  }
+
+  // 13. perfil
+  const per = PERSONAS[r.persona.id] || PERSONAS.melomano;
+  add('persona', `${k(0, r.year ? 'Este año has sido' : 'Este mes has sido')}
+    <div class="wr-burst" style="--i:1" aria-hidden="true"></div>
+    ${big(2, esc(per.name), 'wr-word wr-persona')}${t(3, esc(per.text(r.persona.v)))}`,
+  `Tu perfil: ${per.name}`);
+
+  // 14. final, para compartir
+  add('final', `<div class="wr-card" style="--i:0">
+      <p class="wr-card-h"><span>fiora</span><span>${esc(full)}</span></p>
+      <p class="wr-card-big"><b>${n(r.min)}</b><small>minutos</small></p>
+      <dl class="wr-card-grid">
+        <div><dt>Días con música</dt><dd>${n(r.days)}</dd></div>
+        <div><dt>Canciones</dt><dd>${n(r.plays)}</dd></div>
+        <div><dt>${r.genres.length ? 'Género' : 'Racha'}</dt><dd>${esc(r.genres[0]?.name || `${n(r.streak)} días`)}</dd></div>
+        <div><dt>Día récord</dt><dd>${r.best ? esc(dayName(r.best.key)) : '—'}</dd></div>
+      </dl>
+      <p class="wr-card-p">${esc(per.name)}</p></div>
+    <div class="wr-actions" style="--i:1"><button class="wr-btn primary" data-ok>Guardar imagen</button><button class="wr-btn" data-wr-again>Ver otra vez</button></div>
+    <p class="wr-note" style="--i:2">La imagen se crea en este dispositivo; no se sube a ningún sitio.</p>`,
+  `Resumen final de ${full}`);
+  return S;
+}
+
+/** Los días del mes en una cuadrícula de lunes a domingo; la intensidad es la música de cada día. */
+function calendar(r) {
+  const [y, m] = r.period.split('-').map(Number), lead = (new Date(y, m - 1, 1).getDay() + 6) % 7, mx = Math.max(1, ...r.series);
+  const best = r.best ? +r.best.key.slice(8, 10) - 1 : -1;
+  return `${'<i class="x"></i>'.repeat(lead)}${r.series.map((v, i) => `<i class="${v ? 'on' : ''} ${i === best ? 'best' : ''}" style="--v:${(0.25 + 0.75 * v / mx).toFixed(2)};--j:${i}"></i>`).join('')}`;
+}
+
+// ------------------------------------------------------------- la imagen
+const W = 1080, H = 1920;
+const fontOf = (T, weight, size) => `${weight} ${size}px ${T.mono ? 'ui-monospace, "Droid Sans Mono", "DejaVu Sans Mono", monospace' : T.serif ? 'Georgia, "Noto Serif", "Times New Roman", serif' : 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'}`;
+const circle = (g, x, y, r, fill) => { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fillStyle = fill; g.fill(); };
+const PAINT = {
+  neon(g, T) {
+    g.strokeStyle = T.a; g.lineWidth = 3; g.shadowColor = T.a; g.shadowBlur = 24;
+    const hz = H * 0.72;
+    for (let i = 0; i <= 14; i++) { const yy = hz + (H - hz) * Math.pow(i / 14, 2); g.beginPath(); g.moveTo(0, yy); g.lineTo(W, yy); g.stroke(); }
+    for (let i = -10; i <= 10; i++) { g.beginPath(); g.moveTo(W / 2 + i * 30, hz); g.lineTo(W / 2 + i * 260, H); g.stroke(); }
+    g.strokeStyle = T.b; g.shadowColor = T.b; g.lineWidth = 8; g.beginPath(); g.arc(W / 2, hz, 300, Math.PI, 0); g.stroke();
+    g.shadowBlur = 0;
+  },
+  riso(g, T) {
+    g.globalCompositeOperation = 'multiply';
+    circle(g, 960, 170, 300, T.a); circle(g, 90, 1760, 300, T.b); circle(g, 1010, 1820, 220, T.c);
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = 'rgba(29,26,58,.18)'; for (let yy = 0; yy < H; yy += 22) for (let xx = (yy / 22) % 2 ? 11 : 0; xx < W; xx += 22) if ((xx * 7 + yy * 13) % 5 === 0) { g.beginPath(); g.arc(xx, yy, 2.2, 0, 7); g.fill(); }
+  },
+  brutal(g, T) {
+    g.fillStyle = T.a; g.fillRect(0, H - 120, W, 120); g.save(); g.translate(1010, 110); g.rotate(0.3); g.fillRect(-160, -160, 320, 320); g.restore();
+    g.strokeStyle = T.b; g.lineWidth = 34; g.beginPath(); g.arc(60, 760, 150, 0, 7); g.stroke();
+  },
+  aurora(g, T) {
+    g.filter = 'blur(90px)'; circle(g, 200, 380, 380, T.a); circle(g, 900, 700, 420, T.b); circle(g, 500, 1600, 380, T.c); g.filter = 'none';
+    g.fillStyle = 'rgba(255,255,255,.8)'; for (let i = 0; i < 90; i++) { g.beginPath(); g.arc((i * 397) % W, (i * 811) % H, (i % 3) + 1, 0, 7); g.fill(); }
+  },
+  editorial(g, T) {
+    circle(g, 120, 1700, 360, T.a); g.fillStyle = T.fg; g.fillRect(70, 140, W - 140, 6); g.fillRect(70, 160, W - 140, 2); g.fillRect(70, H - 160, W - 140, 2);
+  },
+  sunset(g, T) {
+    const sy = 1240, grd = g.createLinearGradient(0, sy - 380, 0, sy + 380); grd.addColorStop(0, T.a); grd.addColorStop(1, T.b);
+    g.save(); g.beginPath(); g.arc(W / 2, sy, 380, 0, 7); g.clip(); g.fillStyle = grd; g.fillRect(0, sy - 380, W, 760);
+    g.fillStyle = T.bg[0]; for (let i = 0; i < 9; i++) g.fillRect(0, sy + 20 + i * 44, W, 8 + i * 3); g.restore();
+    g.fillStyle = '#2a0845'; g.beginPath(); g.moveTo(0, H); g.lineTo(0, 1480); g.lineTo(260, 1340); g.lineTo(480, 1520); g.lineTo(720, 1300); g.lineTo(W, 1500); g.lineTo(W, H); g.fill();
+  },
+  terminal(g, T) {
+    g.fillStyle = 'rgba(141,255,166,.06)'; for (let yy = 0; yy < H; yy += 6) g.fillRect(0, yy, W, 2);
+    g.strokeStyle = T.c; g.lineWidth = 3; g.strokeRect(40, 40, W - 80, H - 80);
+  },
+  memphis(g, T) {
+    circle(g, 900, 260, 170, T.a); g.fillStyle = T.b; g.beginPath(); g.moveTo(80, 1500); g.lineTo(380, 1500); g.lineTo(230, 1250); g.fill();
+    g.strokeStyle = T.fg; g.lineWidth = 12; g.beginPath(); for (let i = 0; i <= 12; i++) g.lineTo(560 + i * 40, 1700 + (i % 2 ? -40 : 40)); g.stroke();
+    g.fillStyle = T.c; for (let i = 0; i < 6; i++) for (let j = 0; j < 4; j++) { g.beginPath(); g.arc(70 + i * 34, 200 + j * 34, 7, 0, 7); g.fill(); }
+    g.save(); g.translate(880, 1500); g.rotate(0.5); g.fillStyle = T.c; g.fillRect(-60, -60, 120, 120); g.restore();
+  },
+  vinyl(g, T) {
+    const cx = 900, cy = 1500; circle(g, cx, cy, 520, '#0b0705');
+    g.strokeStyle = 'rgba(255,255,255,.07)'; g.lineWidth = 2; for (let r = 200; r < 515; r += 9) { g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke(); }
+    circle(g, cx, cy, 170, T.b); circle(g, cx, cy, 16, '#0b0705');
+  },
+  glass(g, T) {
+    g.filter = 'blur(70px)'; circle(g, 860, 300, 300, T.b); circle(g, 160, 1500, 340, T.c); g.filter = 'none';
+  },
+  bauhaus(g, T) {
+    circle(g, 860, 300, 230, T.a); g.fillStyle = T.b; g.fillRect(-60, 1420, 420, 420);
+    g.fillStyle = T.c; g.beginPath(); g.arc(800, H, 300, Math.PI, 0); g.fill(); g.fillStyle = T.fg; g.fillRect(70, 560, 28, 300); circle(g, 160, 240, 50, T.fg);
+  },
+  chrome(g, T) {
+    g.filter = 'blur(80px)'; circle(g, 860, 360, 300, T.b); circle(g, 200, 1500, 320, T.c); g.filter = 'none';
+    g.fillStyle = '#fff'; for (const [x, y, s] of [[180, 260, 40], [920, 1180, 30], [820, 1760, 46], [120, 1100, 24]]) { g.beginPath(); g.moveTo(x, y - s); g.quadraticCurveTo(x, y, x + s, y); g.quadraticCurveTo(x, y, x, y + s); g.quadraticCurveTo(x, y, x - s, y); g.quadraticCurveTo(x, y, x, y - s); g.fill(); }
+  },
+  gala(g, T) {
+    const sp = g.createRadialGradient(W / 2, 0, 50, W / 2, 0, 1300); sp.addColorStop(0, 'rgba(245,196,81,.35)'); sp.addColorStop(1, 'rgba(245,196,81,0)'); g.fillStyle = sp; g.fillRect(0, 0, W, H);
+    let sd = 11; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 150; i++) { g.save(); g.translate(rnd() * W, rnd() * H); g.rotate(rnd() * 6); g.fillStyle = i % 3 ? T.a : T.b; g.globalAlpha = 0.5 + (i % 5) / 10; g.fillRect(-7, -3, 14, 6); g.restore(); }
+    g.globalAlpha = 1; g.strokeStyle = T.a; g.lineWidth = 4; g.strokeRect(50, 50, W - 100, H - 100); g.lineWidth = 1.5; g.strokeRect(66, 66, W - 132, H - 132);
+  },
+};
+/** Dibuja la tarjeta final del resumen (1080 × 1920, formato «story»). */
+export function drawImage(r, extra = {}) {
+  const T = r.year ? GALA : themeFor(r.period), cv = Object.assign(document.createElement('canvas'), { width: W, height: H }), g = cv.getContext('2d');
+  const light = ['riso', 'brutal', 'editorial', 'memphis', 'bauhaus'].includes(T.id);
+  const bg = g.createLinearGradient(0, 0, W * 0.4, H); bg.addColorStop(0, T.bg[0]); bg.addColorStop(1, T.bg[1]); g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  try { PAINT[T.id]?.(g, T); } catch { /* un adorno que no se pueda dibujar no impide la imagen */ }
+  const reset = () => { g.filter = 'none'; g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.shadowBlur = 0; g.shadowOffsetX = g.shadowOffsetY = 0; };
+  reset();
+  const fit = (text, weight, size, maxW) => { let s = size; do { g.font = fontOf(T, weight, s); s -= 4; } while (g.measureText(text).width > maxW && s > 18); return s + 4; };
+  const glowy = T.id === 'neon' || T.id === 'terminal';
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  // cabecera
+  g.fillStyle = T.fg; g.font = fontOf(T, 800, 34); g.letterSpacing = '12px';
+  g.fillText(T.mono ? '> fiora --resumen' : 'FIORA', W / 2, 200); g.letterSpacing = '0px';
+  const title = r.year ? `MI ${r.period}` : periodName(r.period).toUpperCase();
+  g.fillStyle = T.id === 'riso' ? T.b : light || ['aurora', 'glass'].includes(T.id) ? T.fg : T.a; fit(title, 800, 60, W - 260); g.fillText(title, W / 2, 285);
+  // número grande, con el efecto de cada estilo
+  const num = n(r.min), size = fit(num, 900, 300, W - 200), ny = 590, wNum = g.measureText(num).width;
+  if (T.id === 'brutal') { g.fillStyle = T.fg; g.fillRect(W / 2 - wNum / 2 - 40 + 18, ny - size * 0.8 + 18, wNum + 80, size * 0.98); g.fillStyle = '#fff'; g.fillRect(W / 2 - wNum / 2 - 40, ny - size * 0.8, wNum + 80, size * 0.98); g.strokeStyle = T.fg; g.lineWidth = 10; g.strokeRect(W / 2 - wNum / 2 - 40, ny - size * 0.8, wNum + 80, size * 0.98); }
+  if (T.id === 'riso') { g.fillStyle = T.a; g.fillText(num, W / 2 + 16, ny + 12); g.globalCompositeOperation = 'multiply'; }
+  if (T.id === 'memphis') { g.fillStyle = T.a; g.fillText(num, W / 2 + 26, ny + 26); g.fillStyle = T.c; g.fillText(num, W / 2 + 13, ny + 13); }
+  let fill = light ? (T.id === 'riso' ? T.b : T.fg) : T.a;
+  if (['aurora', 'sunset', 'chrome', 'gala'].includes(T.id)) {
+    const gr = g.createLinearGradient(0, ny - size * 0.75, 0, ny);
+    const stops = { aurora: [T.a, T.c, T.b], sunset: ['#fffbe0', '#ffd23f', '#ff3e8a'], chrome: ['#ffffff', '#4b5060', '#e9ecf5'], gala: ['#fff4cf', '#f5c451', '#a8782a'] }[T.id];
+    stops.forEach((c, i) => gr.addColorStop(i / (stops.length - 1), c)); fill = gr;
+  }
+  if (glowy) { g.shadowColor = T.a; g.shadowBlur = 40; }
+  g.fillStyle = fill; g.fillText(num, W / 2, ny); reset();
+  g.fillStyle = T.fg; g.font = fontOf(T, 700, 50); g.fillText('minutos de música', W / 2, ny + 84);
+  // tarjeta con los datos (siempre legible encima de los adornos)
+  const px = 90, py = 760, pw = W - 180, ph = 900;
+  g.beginPath(); g.roundRect(px, py, pw, ph, ['brutal', 'bauhaus', 'terminal', 'editorial'].includes(T.id) ? 0 : 44);
+  g.fillStyle = light ? 'rgba(255,255,255,.9)' : T.id === 'glass' ? 'rgba(45,10,110,.42)' : 'rgba(0,0,0,.5)';
+  if (T.id === 'brutal') { g.save(); g.fillStyle = T.fg; g.translate(18, 18); g.fill(); g.restore(); g.fillStyle = '#fff'; }
+  g.fill(); g.strokeStyle = light ? T.fg : T.id === 'terminal' ? T.c : 'rgba(255,255,255,.35)'; g.lineWidth = T.id === 'brutal' ? 8 : 2; g.stroke();
+  const cells = [
+    ['Días con música', `${n(r.days)} de ${n(r.elapsed)}`], ['Canciones', n(r.plays)],
+    r.best ? ['Día récord', dayName(r.best.key)] : ['Racha', `${n(r.streak)} días`], r.best && r.streak > 1 ? ['Racha', `${n(r.streak)} días`] : ['Horas', dec(r.min / 60)],
+    r.genres[0] ? ['Género', r.genres[0].name] : ['Día favorito', r.topWeekday >= 0 ? DAYS[r.topWeekday] : '—'],
+    r.newTracks ? ['Descubrimientos', `${n(r.newTracks)} nuevas`] : r.radioMin ? ['Radio', mins(r.radioMin)] : extra.topTrack ? ['Canción de siempre', extra.topTrack.title] : ['Sesiones', n(r.sessions)],
+  ];
+  const ink = light ? T.fg : '#fff';
+  cells.forEach(([label, value], i) => {
+    const cx = px + pw / 4 + (i % 2) * (pw / 2), cy = py + 120 + Math.floor(i / 2) * 190;
+    g.fillStyle = ink; g.globalAlpha = 0.65; g.font = fontOf(T, 700, 27); g.fillText(label.toUpperCase(), cx, cy); g.globalAlpha = 1;
+    g.fillStyle = ink; fit(value, 800, 58, pw / 2 - 50); g.fillText(value, cx, cy + 72);
+  });
+  g.fillStyle = ink; g.globalAlpha = 0.25; g.fillRect(px + 60, py + 650, pw - 120, 2); g.globalAlpha = 0.65;
+  g.font = fontOf(T, 700, 27); g.fillText(r.year ? 'ESTE AÑO HE SIDO' : 'ESTE MES HE SIDO', W / 2, py + 730); g.globalAlpha = 1;
+  const per = (PERSONAS[r.persona.id] || PERSONAS.melomano).name.toUpperCase();
+  g.fillStyle = light ? (T.id === 'brutal' ? T.b : T.a) : T.id === 'glass' ? T.b : T.a; fit(per, 900, 84, pw - 100); g.fillText(per, W / 2, py + 830);
+  // pie
+  g.fillStyle = T.fg; g.globalAlpha = 0.8; g.font = fontOf(T, 700, 30); g.fillText(`Estilo ${T.name.toLowerCase()} · hecho con Fiora`, W / 2, H - 170); g.globalAlpha = 1;
+  return new Promise(res => cv.toBlob(res, 'image/png'));
+}
+
+// ------------------------------------------------------------- pantalla
+/**
+ * Abre el resumen. `ctx`: { periods: ['2026', '2026-12', …], period, recap(p), extra(p), esc, deliver, toast }.
+ */
+export async function openWrapped(ctx) {
+  await loadCss();
+  document.querySelector('dialog.wr')?.remove();
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const dlg = document.createElement('dialog');
+  dlg.className = 'wr recap';
+  document.body.append(dlg);
+  let r, extra, slides, cur = 0, paused = reduce, timer = 0, raf = 0, startAt = 0, left = DUR, down = null;
+  const $ = s => dlg.querySelector(s), $$ = s => [...dlg.querySelectorAll(s)];
+  const esc = ctx.esc;
+
+  function render(period) {
+    r = ctx.recap(period); extra = ctx.extra(period); slides = buildSlides(r, extra, esc);
+    const T = r.year ? GALA : themeFor(period);
+    dlg.dataset.theme = T.id; dlg.dataset.month = period; dlg.setAttribute('aria-label', `Resumen de ${periodName(period)}`);
+    const years = ctx.periods.filter(p => p.length === 4), months = ctx.periods.filter(p => p.length === 7);
+    dlg.innerHTML = `<div class="wr-frame">
+      <div class="wr-deco" aria-hidden="true">${'<i></i>'.repeat(8)}</div>
+      <div class="wr-top">
+        <div class="wr-prog">${slides.map(() => '<span><b></b></span>').join('')}</div>
+        <div class="wr-tools">
+          <label class="wr-sel"><span class="wr-sr">Periodo</span><select data-recap-month aria-label="Periodo del resumen">
+            ${years.length ? `<optgroup label="Años">${years.map(p => `<option value="${p}" ${p === period ? 'selected' : ''}>Año ${p}</option>`).join('')}</optgroup>` : ''}
+            <optgroup label="Meses">${months.map(p => `<option value="${p}" ${p === period ? 'selected' : ''}>${esc(periodName(p))}</option>`).join('')}</optgroup></select></label>
+          <span class="wr-style" title="Estilo de este resumen">${esc(T.name)}</span>
+          <button class="wr-ic" data-wr-pause aria-label="Pausar"></button>
+          <button class="wr-ic" data-wr-close aria-label="Cerrar el resumen">✕</button>
+        </div>
+      </div>
+      <div class="wr-stage">${slides.map((s, i) => `<section class="wr-slide" data-slide="${s.id}" aria-roledescription="diapositiva" aria-label="${i + 1} de ${slides.length}: ${esc(s.label)}" hidden><div class="wr-body">${s.body}</div></section>`).join('')}</div>
+      <div class="wr-nav"><button class="wr-ic" data-wr-prev aria-label="Anterior">‹</button><span class="wr-count" aria-live="polite"></span><button class="wr-ic" data-wr-next aria-label="Siguiente">›</button></div>
+    </div>`;
+    // tamaño de los textos grandes según la palabra más larga (para que quepan sin cortarse)
+    for (const el of $$('.wr-title, .wr-big')) el.style.setProperty('--len', Math.max(3, ...el.textContent.trim().split(/\s+/).map(w => w.length)));
+    cur = 0; show(0);
+  }
+
+  function setPaused(p) {
+    paused = p; dlg.classList.toggle('paused', p);
+    const b = $('[data-wr-pause]'); if (b) { b.textContent = p ? '▶' : '❚❚'; b.setAttribute('aria-label', p ? 'Seguir' : 'Pausar'); }
+    clearTimeout(timer);
+    if (p) left = Math.max(0, left - (performance.now() - startAt));
+    else arm();
+  }
+  function arm() {
+    clearTimeout(timer); startAt = performance.now();
+    if (paused || cur === slides.length - 1) return;
+    timer = setTimeout(() => show(cur + 1), left);
+  }
+  function show(i) {
+    i = Math.max(0, Math.min(slides.length - 1, i));
+    const secs = $$('.wr-slide');
+    secs.forEach((s, j) => { s.hidden = j !== i; s.classList.toggle('on', j === i); });
+    $$('.wr-prog span').forEach((s, j) => { s.className = j < i ? 'done' : ''; if (j === i) { void s.offsetWidth; s.className = 'cur'; } });
+    dlg.style.setProperty('--s', i); dlg.style.setProperty('--sn', i + 1); dlg.dataset.at = slides[i].id;
+    const bar = $$('.wr-prog span')[i]; bar?.style.setProperty('--dur', `${DUR}ms`);
+    $('.wr-count').textContent = `${i + 1} / ${slides.length}`;
+    cur = i; left = DUR; fit(secs[i]); countUp(secs[i]); arm();
+    if (cur === slides.length - 1) dlg.classList.add('end'); else dlg.classList.remove('end');
+  }
+  /** Reduce los textos grandes hasta que ninguna palabra se salga (cada letra del sistema mide distinto). */
+  function fit(sec) {
+    for (const el of sec.querySelectorAll('.wr-title, .wr-big, .wr-card-big b')) {
+      el.style.fontSize = '';
+      for (let k = 0, size = parseFloat(getComputedStyle(el).fontSize); k < 14 && el.scrollWidth > el.clientWidth + 1; k++) { size *= 0.92; el.style.fontSize = `${size}px`; }
+    }
+  }
+  function countUp(sec) {
+    cancelAnimationFrame(raf);
+    const els = [...sec.querySelectorAll('[data-n]')];
+    if (reduce || !els.length) return;
+    const t0 = performance.now(), D = 1300;
+    const step = now => {
+      const p = Math.min(1, (now - t0) / D), e = 1 - Math.pow(1 - p, 3);
+      for (const el of els) el.textContent = n(Math.round(+el.dataset.n * e));
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+  }
+
+  let closed = false;
+  function close() {
+    if (closed) return; closed = true;
+    clearTimeout(timer); cancelAnimationFrame(raf);
+    removeEventListener('popstate', onPop); document.removeEventListener('keydown', onKey);
+    if (dlg.open) dlg.close();
+    dlg.remove();
+    if (history.state?.wrapped) history.back();
+  }
+  const onPop = () => { if (!closed) { closed = true; clearTimeout(timer); cancelAnimationFrame(raf); removeEventListener('popstate', onPop); document.removeEventListener('keydown', onKey); if (dlg.open) dlg.close(); dlg.remove(); } };
+
+  dlg.addEventListener('cancel', e => { e.preventDefault(); close(); });
+  dlg.addEventListener('click', async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.matches('[data-wr-close]')) return close();
+    if (b.matches('[data-wr-pause]')) return setPaused(!paused);
+    if (b.matches('[data-wr-prev]')) return show(cur - 1);
+    if (b.matches('[data-wr-next]')) return show(cur + 1);
+    if (b.matches('[data-wr-again]')) { if (!reduce) setPaused(false); return show(0); }
+    if (b.matches('[data-ok]')) {
+      b.disabled = true;
+      const label = b.textContent;
+      try {
+        const blob = await drawImage(r, extra);
+        if (!blob) { b.textContent = 'No se pudo crear'; return; }
+        await ctx.deliver(blob, `fiora-${r.period}.png`);
+        b.textContent = 'Imagen lista ✓';   // el aviso normal quedaría debajo de esta pantalla
+      } finally { b.disabled = false; setTimeout(() => { if (b.isConnected) b.textContent = label; }, 2500); }
+    }
+  });
+  dlg.addEventListener('change', e => { if (e.target.matches('[data-recap-month]')) { render(e.target.value); if (!reduce) setPaused(false); $('[data-recap-month]')?.focus(); } });
+  // tocar: a la izquierda vuelve, a la derecha avanza; mantener pulsado pausa
+  dlg.addEventListener('pointerdown', e => {
+    if (e.target.closest('button, select, label, a, .wr-top, .wr-nav')) return;
+    down = { x: e.clientX, t: performance.now(), was: paused };
+    if (!paused) setPaused(true);
+  });
+  dlg.addEventListener('pointerup', e => {
+    if (!down) return;
+    const d = down; down = null;
+    const held = performance.now() - d.t;
+    if (!d.was) setPaused(false);
+    if (held > 350 || e.target.closest('button, select, label, a')) return;
+    const box = $('.wr-frame').getBoundingClientRect();
+    show((e.clientX - box.left) < box.width * 0.3 ? cur - 1 : cur + 1);
+  });
+  dlg.addEventListener('pointercancel', () => { if (down && !down.was) setPaused(false); down = null; });
+  const onKey = e => {
+    if (closed) return document.removeEventListener('keydown', onKey);
+    if (!dlg.open || e.target.matches?.('select')) return;
+    if (e.key === 'ArrowRight') { e.preventDefault(); show(cur + 1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); show(cur - 1); } else if (e.key === ' ' && !e.target.closest?.('button')) { e.preventDefault(); setPaused(!paused); }
+  };
+  // en el documento: al cambiar de periodo se rehace el contenido y el foco puede quedar fuera del diálogo
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('visibilitychange', function vis() { if (closed) return document.removeEventListener('visibilitychange', vis); if (document.hidden && !paused) setPaused(true); });
+
+  render(ctx.period && ctx.periods.includes(ctx.period) ? ctx.period : ctx.periods.find(p => p.length === 7) || ctx.periods[0]);
+  setPaused(reduce);
+  dlg.showModal();
+  $('[data-wr-next]')?.focus({ preventScroll: true });
+  history.pushState({ wrapped: true }, '');
+  addEventListener('popstate', onPop);
+  return dlg;
+}

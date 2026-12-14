@@ -1,5 +1,5 @@
 // Estadísticas de Perfil por pestañas: Resumen (las de siempre), Tiempo, Gustos, Biblioteca y
-// Conexiones, y el «Resumen del mes». Los números salen de stats-extra.js; aquí solo se pintan.
+// Conexiones, y los resúmenes del mes y del año (wrapped.js). Los números salen de stats-extra.js; aquí solo se pintan.
 // Los gráficos son HTML y SVG propios, con una tabla «Ver los datos» como alternativa.
 import { S, everyTrack as allTracks, artistsOf, isFav, dayKey } from './store.js';
 import * as habits from './habits.js';
@@ -23,7 +23,7 @@ const mins = m => (m >= 120 ? `${(m / 60).toLocaleString('es', { maximumFraction
 const pct = v => `${Math.round(v * 100)} %`;
 
 export function initStats(c) {
-  const { esc, plural, num, bars, rows, toast, openSheet, sheet, refresh, ACTIONS, statsBody, deliver } = c;
+  const { esc, plural, num, bars, rows, toast, refresh, ACTIONS, statsBody, deliver } = c;
   let tab = 'resumen', node = '';
   try { tab = localStorage.getItem(KEY) || 'resumen'; } catch { /* sin almacenamiento */ }
   if (!TABS.some(t => t[0] === tab)) tab = 'resumen';
@@ -178,7 +178,7 @@ export function initStats(c) {
   // ======================================================== sección de Perfil
   function section(d) {
     const body = !d.plays && tab === 'resumen' ? '' : tab === 'tiempo' ? tabTime() : tab === 'gustos' ? tabTaste() : tab === 'biblioteca' ? tabLibrary() : tab === 'conexiones' ? tabLinks() : statsBody(d);
-    return `<div class="sx-head"><h2 id="pf-stats">Mis estadísticas</h2>${X.monthsWithData(S.hist.days).length ? `<button class="btn sm" data-act="sx-recap">${icon('star')}Resumen del mes</button>` : ''}</div>
+    return `<div class="sx-head"><h2 id="pf-stats">Mis estadísticas</h2>${X.monthsWithData(S.hist.days).length ? `<button class="btn sm" data-act="sx-recap">${icon('star')}Resumen del mes</button><button class="btn sm" data-act="sx-recap-year">${icon('star')}Tu ${X.yearsWithData(S.hist.days)[0]}</button>` : ''}</div>
       <nav class="sx-tabs" aria-label="Estadísticas">${TABS.map(([id, label]) => `<button class="${id === tab ? 'on' : ''}" data-act="sx-tab" data-t="${id}" aria-pressed="${id === tab}">${label}</button>`).join('')}</nav>
       <div class="sx-body" data-sx-tab="${tab}">${body || c.empty('chart', 'Aún no hay escuchas', 'Pon música un rato y aquí verás cuánto escuchas, cuándo y qué.')}</div>`;
   }
@@ -189,57 +189,38 @@ export function initStats(c) {
     if (box) import('./atlas.js').then(m => { if (box.isConnected) m.mountPassport(box, { visited: new Set([...rdata.passport().map(s2 => s2.cc), ...X.radioCountries(habits.H.days).map(x => x.cc)]) }); }).catch(() => { box.remove(); });
   }
 
-  // ========================================================== resumen del mes
-  function recapCards(month) {
-    const r = X.monthRecap(S.hist.days, habits.H.days, month), now = dayKey().slice(0, 7);
+  // ================================================= resúmenes (mes y año)
+  /** Lo que el resumen enseña aunque no sea del periodo: tu canción y artista de siempre y la criatura del mes. */
+  function recapExtra(period) {
     const tracks = allTracks().filter(t => S.stats[t.id]?.plays).sort((a, b) => S.stats[b.id].plays - S.stats[a.id].plays);
-    const artists = new Map(); for (const t of tracks) for (const a of artistsOf(t)) artists.set(a, (artists.get(a) || 0) + S.stats[t.id].plays);
+    const artists = new Map(); for (const t of tracks) for (const a of artistsOf(t)) if (!/^(artista desconocido|unknown artist|desconocido)$/i.test(a.trim())) artists.set(a, (artists.get(a) || 0) + S.stats[t.id].plays);
     const topA = [...artists].sort((a, b) => b[1] - a[1])[0];
-    const entry = habits.H.log[month], animal = entry && C.animal(entry.a), off = month === now && CD.official().official, cur = animal || (off && C.animal(off.a));
-    return [
-      { kind: fmtMonth(month), big: mins(r.min), text: `de música en ${plural(r.days, 'día', 'días')} de ${r.daysInMonth}`, sub: `${plural(r.plays, 'canción escuchada', 'canciones escuchadas')}` },
-      r.best && { kind: 'Tu día récord', big: new Date(`${r.best.key}T12:00:00`).toLocaleDateString('es', { day: 'numeric', month: 'long' }), text: `${mins(r.best.min)} y ${plural(r.best.plays, 'canción', 'canciones')}`, sub: '' },
-      tracks[0] && { kind: 'Tu canción de siempre', big: tracks[0].title, text: tracks[0].artist || '', sub: `${S.stats[tracks[0].id].plays} escuchas en total (las escuchas por canción no se guardan por mes)` },
-      topA && { kind: 'Tu artista de siempre', big: topA[0], text: `${topA[1]} escuchas en total`, sub: '' },
-      (r.genre || r.sessions || r.newTracks) && { kind: 'Así fue el mes', big: r.genre || `${r.sessions} sesiones`, text: [r.genre && 'tu género principal', r.newTracks && plural(r.newTracks, 'canción nueva', 'canciones nuevas'), r.sessions && `sesión más larga: ${mins(r.longest)}`, r.radioMin && `${mins(r.radioMin)} de radio`].filter(Boolean).join(' · '), sub: '' },
-      cur && { kind: 'Tu criatura', big: cur.name, text: cur.sub, sub: cur.text, color: cur.look.colors[0] },
-    ].filter(Boolean);
-  }
-  function recapImage(month, cards) {
-    const cv = Object.assign(document.createElement('canvas'), { width: 1080, height: 1350 }), g = cv.getContext('2d');
-    const bg = g.createLinearGradient(0, 0, 1080, 1350); bg.addColorStop(0, '#241a2e'); bg.addColorStop(1, '#0b0a12'); g.fillStyle = bg; g.fillRect(0, 0, 1080, 1350);
-    g.textAlign = 'center'; g.fillStyle = '#a39db3'; g.font = '600 30px system-ui, sans-serif'; g.fillText(`FIORA · ${fmtMonth(month).toUpperCase()}`, 540, 84);
-    const fit = (text, size, weight, maxW) => { do { g.font = `${weight} ${size}px system-ui, sans-serif`; size -= 4; } while (g.measureText(text).width > maxW && size > 24); };
-    let y = 190; const step = (1350 - 230) / cards.length;
-    for (const cd of cards) {
-      g.fillStyle = '#a39db3'; g.font = '600 26px system-ui, sans-serif'; g.fillText(cd.kind.toUpperCase(), 540, y);
-      g.fillStyle = cd.color || '#ff8f63'; fit(cd.big, 72, 800, 960); g.fillText(cd.big, 540, y + 74);
-      g.fillStyle = '#d9d3e6'; fit(cd.text, 32, 400, 960); if (cd.text) g.fillText(cd.text, 540, y + 122);
-      y += step;
+    let creature = null;
+    if (period.length === 7) {
+      const entry = habits.H.log[period], off = period === dayKey().slice(0, 7) && CD.official().official;
+      const cur = (entry && C.animal(entry.a)) || (off && C.animal(off.a));
+      if (cur) creature = { name: cur.name, sub: cur.sub, color: cur.look.colors[0] };
     }
-    return new Promise(res => cv.toBlob(res, 'image/png'));
+    return {
+      topTrack: tracks[0] ? { title: tracks[0].title, artist: tracks[0].artist || '', plays: S.stats[tracks[0].id].plays } : null,
+      topArtist: topA ? { name: topA[0], plays: topA[1] } : null,
+      creature,
+    };
   }
-  function openRecap(month) {
-    const months = X.monthsWithData(S.hist.days);
-    if (!months.length) return toast('Todavía no hay ningún mes con escuchas');
-    month = months.includes(month) ? month : months[0];
-    const cards = recapCards(month);
-    openSheet(`<div class="dlg recap" data-month="${month}"><div class="recap-head"><h3>Resumen del mes</h3>
-        <label class="field sm"><select data-recap-month aria-label="Mes">${months.map(m => `<option value="${m}" ${m === month ? 'selected' : ''}>${fmtMonth(m)}</option>`).join('')}</select></label></div>
-      <div class="recap-cards" tabindex="0" aria-label="Tarjetas del resumen: desliza para verlas">${cards.map((cd, i) => `<article class="recap-card" style="${cd.color ? `--rc:${cd.color}` : ''}"><small>${esc(cd.kind)}</small><b>${esc(cd.big)}</b><span>${esc(cd.text)}</span>${cd.sub ? `<em>${esc(cd.sub)}</em>` : ''}<i>${i + 1} / ${cards.length}</i></article>`).join('')}</div>
-      <div class="actions"><button class="btn ghost" data-x>Cerrar</button><button class="btn primary" data-ok>${icon('download')}Guardar como imagen</button></div>
-      <small class="muted">La imagen se crea en este dispositivo; no se sube a ningún sitio.</small></div>`,
-    async e => {
-      if (e.target.closest('[data-x]')) return sheet.close();
-      if (e.target.closest('[data-ok]')) { const blob = await recapImage(month, cards); if (blob) deliver(blob, `fiora-${month}.png`); }
-    });
-    $('[data-recap-month]', sheet)?.addEventListener('change', e => openRecap(e.target.value));
+  async function openRecap(period) {
+    const periods = [...X.yearsWithData(S.hist.days), ...X.monthsWithData(S.hist.days)];
+    if (!periods.length) return toast('Todavía no hay ningún mes con escuchas');
+    try {
+      const W = await import('./wrapped.js');
+      await W.openWrapped({ periods, period, esc, deliver, toast, recap: p => X.periodRecap(S.hist.days, habits.H.days, p, dayKey()), extra: recapExtra });
+    } catch (e) { console.error(e); toast('No se pudo abrir el resumen'); }
   }
 
   Object.assign(ACTIONS, {
     'sx-tab'(el) { tab = el.dataset.t; try { localStorage.setItem(KEY, tab); } catch { /* nada */ } refresh(); },
     'sx-node'(el) { node = node === el.dataset.id ? '' : el.dataset.id; refresh(); },
-    'sx-recap'() { openRecap(); },
+    'sx-recap'() { openRecap(X.monthsWithData(S.hist.days)[0]); },
+    'sx-recap-year'() { openRecap(X.yearsWithData(S.hist.days)[0]); },
     'sx-play-forgotten'() {
       const ids = X.forgottenFavs(allTracks().map(t => ({ id: t.id, fav: isFav(t.id), last: S.stats[t.id]?.last || 0 })));
       const list = ids.map(f => S.tracks.get(f.id)).filter(t => t && c.playable(t));

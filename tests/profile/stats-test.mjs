@@ -100,5 +100,30 @@ const k = i => X.dayKey(new Date(NOW - i * DAY));
   const e = X.monthRecap(hist, hab, '2025-06');
   check(e.days === 0 && e.plays === 0 && e.best === null && e.genre === null, 'un mes sin datos queda vacío');
 }
+{ // resúmenes estilo «wrapped» (mes y año)
+  const hist = { '2025-11-02': [3, 600], '2025-12-01': [4, 1200], '2025-12-02': [2, 600], '2025-12-03': [6, 2400], '2025-12-05': [1, 60], '2026-01-10': [5, 1800] };
+  const hab = {
+    '2025-12-01': { p: 4, h: [1, 1, 0, 0, 0, 0, 0, 2], g: { Jazz: 3, Pop: 1 }, ss: [30, 10], nw: 1, na: 1, bk: 0, rp: 3, dn: 3, sk: 1 },
+    '2025-12-03': { p: 6, h: [2, 0, 0, 1, 0, 0, 0, 3], g: { Jazz: 4, Rock: 2 }, ss: [50], nw: 2, bk: 1, rp: 4, dn: 5, sk: 1, rs: 1200, rc: { JP: 900, ES: 300 } },
+    '2026-01-10': { p: 5, g: { Pop: 5 } },
+  };
+  check(X.prevPeriod('2026-01') === '2025-12' && X.prevPeriod('2025-12') === '2025-11' && X.prevPeriod('2026') === '2025', 'periodo anterior de un mes y de un año');
+  check(X.yearsWithData(hist).join() === '2026,2025', 'años con escuchas, del más reciente al más antiguo');
+  const r = X.periodRecap(hist, hab, '2025-12', '2026-02-01');
+  check(r.days === 4 && r.total === 31 && r.elapsed === 31 && !r.running && r.plays === 13 && r.min === 71 && r.best.key === '2025-12-03' && r.streak === 3, 'mes: días, minutos, día récord y racha más larga (3 días seguidos)');
+  check(r.series.length === 31 && r.series[2] === 40 && r.weekday.reduce((a, b) => a + b) === r.min, 'mes: minutos de cada día y de cada día de la semana');
+  check(r.slotsTotal === 10 && r.topSlot === 7 && r.genres[0].name === 'Jazz' && Math.abs(r.genres[0].share - 0.7) < 1e-9 && r.genres.length === 3, 'mes: franja principal (21–24 h) y géneros con su porcentaje');
+  check(r.newTracks === 3 && r.newArtists === 1 && r.comebacks === 1 && r.sessions === 3 && r.longest === 50 && r.avgSession === 30 && r.done === 8 && r.skips === 2, 'mes: descubrimientos, sesiones, terminadas y saltadas');
+  check(r.radioMin === 20 && r.countries.map(c => c.cc).join() === 'JP,ES' && r.countries[0].min === 15, 'mes: radio y países, del que más al que menos');
+  check(r.prev.min === 10 && r.change === 610, 'mes: comparación con el mes anterior (+610 %)');
+  check(r.persona.id === 'noctambulo' && Math.abs(r.persona.v - 0.9) < 1e-9, 'perfil: casi todo de noche → alma nocturna');
+  check(X.periodRecap(hist, {}, '2025-11', '2026-02-01').change === null, 'sin comparación si antes no había datos');
+  check(X.periodRecap({ '2025-11-20': [5, 600], '2025-12-01': [5, 600] }, {}, '2025-12', '2026-02-01').change === null, 'sin comparación si Fiora se empezó a usar a mitad del periodo anterior');
+  const run = X.periodRecap(hist, hab, '2026-01', '2026-01-15');
+  check(run.running && run.elapsed === 15 && run.days === 1 && run.persona.id === 'melomano', 'mes en curso: los días posibles llegan hasta hoy; sin datos suficientes, perfil por defecto');
+  const y = X.periodRecap(hist, hab, '2025', '2026-02-01');
+  check(y.year && y.total === 365 && y.series.length === 12 && y.series[11] === 71 && y.series[10] === 10 && y.topIndex === 11 && y.min === 81 && y.change === null, 'año: minutos de cada mes y el mes con más música');
+  check(X.periodRecap(hist, hab, '2026', '2026-03-01').elapsed === 60, 'año en curso: días transcurridos hasta hoy');
+}
 console.log(`\n${ok} comprobaciones correctas, ${fails} fallos`);
 process.exit(fails ? 1 : 0);

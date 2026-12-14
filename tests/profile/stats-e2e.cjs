@@ -1,4 +1,4 @@
-// Estadísticas por pestañas de Perfil y «Resumen del mes», con datos sembrados (seed-stats.cjs).
+// Estadísticas por pestañas de Perfil y resúmenes del mes y del año, con datos sembrados (seed-stats.cjs).
 // Solo necesita la app en :8765 y los audios de ../playlists/fixtures. No usa Supabase.
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -104,23 +104,69 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
   await A.reload(); await A.waitForSelector('.sx-tabs');
   check(await A.$eval('.sx-tabs button.on', e => e.dataset.t) === 'conexiones', 'La pestaña elegida se recuerda');
 
-  // --- Resumen del mes
-  await A.click('[data-act="sx-recap"]'); await A.waitForSelector('.recap-card');
-  const months = await A.$$eval('[data-recap-month] option', o => o.map(x => x.value));
-  const rec = await A.evaluate(async m => { const X = await import('./js/stats-extra.js'), st = await import('./js/store.js'), h = await import('./js/habits.js'); return X.monthRecap(st.S.hist.days, h.H.days, m); }, months[0]);
-  const cards = await A.$$eval('.recap-card', c => c.map(x => x.innerText));
-  check(months.length >= 10 && cards.length >= 4 && cards[0].includes(`${rec.days} ${rec.days === 1 ? 'día' : 'días'} de ${rec.daysInMonth}`) && cards[0].includes(`${rec.plays} ${rec.plays === 1 ? 'canción' : 'canciones'}`), `Resumen del mes: ${cards.length} tarjetas con los datos del mes (${rec.days} días, ${rec.plays} canciones)`);
-  check(cards.some(c => /de siempre/i.test(c) && /no se guardan por mes/.test(c)), 'Dice claramente qué dato es «de siempre» y no del mes');
-  const sc = await A.$eval('.recap-cards', e => [e.scrollWidth > e.clientWidth, getComputedStyle(e).scrollSnapType]);
-  check(sc[0] && /x/.test(sc[1]), 'Las tarjetas se deslizan en horizontal');
-  await A.selectOption('[data-recap-month]', months[3]); await A.waitForSelector(`.recap[data-month="${months[3]}"]`);
-  const rec3 = await A.evaluate(async m => { const X = await import('./js/stats-extra.js'), st = await import('./js/store.js'), h = await import('./js/habits.js'); return X.monthRecap(st.S.hist.days, h.H.days, m); }, months[3]);
-  check((await A.innerText('.recap-card')).includes(`${rec3.days} días de ${rec3.daysInMonth}`), 'Se puede elegir otro mes');
-  if (SHOTS) await A.locator('#sheet').screenshot({ path: `${SHOTS}/stats-resumen-mes.png` });
-  const [dl] = await Promise.all([A.waitForEvent('download', { timeout: 15000 }), A.click('.recap [data-ok]')]);
+  // --- Resúmenes (mes y año), a pantalla completa
+  check(!!(await A.$('[data-act="sx-recap-year"]')), 'Además del resumen del mes se ofrece el del año');
+  await A.click('[data-act="sx-recap"]'); await A.waitForSelector('dialog.wr[open] .wr-slide.on');
+  const periods = await A.$$eval('[data-recap-month] option', o => o.map(x => x.value));
+  const months = periods.filter(p => p.length === 7), years = periods.filter(p => p.length === 4);
+  check(months.length >= 10 && years.length >= 1 && await A.$eval('dialog.wr', d => d.dataset.month) === months[0], `Se abre el mes más reciente y se puede elegir entre ${months.length} meses y ${years.length} años`);
+  const info = await A.evaluate(async ms => { const W = await import('./js/wrapped.js'); return { themes: ms.map(m => W.themeFor(m).id), year: W.themeFor('2026').id }; }, months.slice(0, 12));
+  check(new Set(info.themes).size === 12 && info.year === 'gala' && await A.$eval('dialog.wr', d => d.dataset.theme) === info.themes[0], `Cada mes tiene su estilo (12 distintos: ${info.themes.join(', ')}) y el año uno especial`);
+  const recOf = p => A.evaluate(async p => { const X = await import('./js/stats-extra.js'), st = await import('./js/store.js'), h = await import('./js/habits.js'); return X.periodRecap(st.S.hist.days, h.H.days, p, st.dayKey()); }, p);
+  const slideIds = () => A.$$eval('.wr-slide', s => s.map(x => x.dataset.slide));
+  const at = () => A.$eval('dialog.wr', d => d.dataset.at);
+  const goTo = async id => { for (let k = 0; k < 20 && await at() !== id; k++) await A.keyboard.press('ArrowRight'); return await at() === id; };
+  await A.click('[data-wr-pause]');
+  const rec = await recOf(months[0]);
+  await goTo('minutes'); await A.waitForTimeout(1600);
+  const minTxt = await A.innerText('.wr-slide.on');
+  check(minTxt.includes(String(rec.min)) && minTxt.includes(`${rec.days}`) && minTxt.includes(`de ${rec.elapsed} días`), `Minutos del mes con su cuenta animada (${rec.min} min, ${rec.days} de ${rec.elapsed} días)`);
+  const allText = await A.$$eval('.wr-slide', s => s.map(x => x.textContent).join(' '));
+  check(/de siempre/i.test(allText) && /no se guardan por mes/.test(allText), 'Dice claramente qué dato es «de siempre» y no del mes');
+  const ids0 = await slideIds();
+  check(['intro', 'minutes', 'record', 'clock', 'genres', 'discover', 'sessions', 'persona', 'final'].every(x => ids0.includes(x)), `Diapositivas del mes: ${ids0.join(', ')}`);
+  await A.keyboard.press('ArrowLeft');
+  check(await at() === 'intro', 'Con las flechas del teclado se avanza y se vuelve');
+  // avanza solo, y la pausa lo detiene
+  await A.click('[data-wr-pause]'); await A.waitForTimeout(7300);
+  check(await at() === 'minutes', 'Avanza solo cada pocos segundos');
+  await A.click('[data-wr-pause]'); await A.waitForTimeout(7000);
+  check(await at() === 'minutes' && await A.$eval('[data-wr-pause]', b => b.getAttribute('aria-label')) === 'Seguir', 'El botón de pausa lo detiene');
+  // todos los estilos: ninguna palabra grande se sale y nada desborda en horizontal
+  const bad = [];
+  for (const p of periods) {
+    await A.selectOption('[data-recap-month]', p); await A.waitForSelector(`dialog.wr[data-month="${p}"]`); await A.focus('[data-wr-next]');
+    const n = (await slideIds()).length;
+    for (let k = 0; k < n; k++) {
+      const o = await A.evaluate(() => { for (const an of document.getAnimations()) if (an.effect?.getTiming().iterations !== Infinity) an.finish(); const s = document.querySelector('.wr-slide.on'); return [...s.querySelectorAll('.wr-title, .wr-big')].filter(e => e.scrollWidth > e.clientWidth + 1).length + [...s.querySelectorAll('.wr-body > *')].filter(e => { const r = e.getBoundingClientRect(), f = document.querySelector('.wr-frame').getBoundingClientRect(); return r.left < f.left - 1 || r.right > f.right + 1; }).length; });
+      if (o) bad.push(`${p}/${await at()}`);
+      await A.keyboard.press('ArrowRight');
+    }
+  }
+  check(bad.length === 0, `En los ${periods.length} periodos, todo cabe sin cortarse${bad.length ? `: ${bad.slice(0, 6).join(', ')}` : ''}`);
+  const fr = await A.$eval('.wr-frame', e => { const r = e.getBoundingClientRect(); return [r.width, r.height, r.left]; });
+  check(Math.abs(fr[0] - fr[1] * 9 / 16) < 2 && Math.abs(fr[2] - (1280 - fr[0]) / 2) < 2, 'En pantallas anchas se muestra como una story vertical centrada');
+  // el año
+  await A.selectOption('[data-recap-month]', years[0]); await A.waitForSelector(`dialog.wr[data-month="${years[0]}"]`);
+  const yr = await recOf(years[0]);
+  check(await A.$eval('dialog.wr', d => d.dataset.theme) === 'gala' && (await slideIds()).includes('months') && /Este año/.test(await A.$$eval('.wr-slide', s => s.map(x => x.textContent).join(' '))) && yr.series.length === 12, `Resumen del año ${years[0]}: estilo de gala y los meses del año (${yr.min} min)`);
+  // otro mes y su imagen
+  await A.selectOption('[data-recap-month]', months[3]); await A.waitForSelector(`dialog.wr[data-month="${months[3]}"]`); await A.focus('[data-wr-next]');
+  check(await A.$eval('dialog.wr', d => d.dataset.theme) === info.themes[3] && await at() === 'intro', 'Al elegir otro mes cambia el estilo y empieza desde el principio');
+  await goTo('final');
+  if (SHOTS) await A.screenshot({ path: `${SHOTS}/stats-resumen-final.png` });
+  const [dl] = await Promise.all([A.waitForEvent('download', { timeout: 15000 }), A.click('.wr [data-ok]')]);
   const file = await dl.path(), size = fs.statSync(file).size;
-  check(dl.suggestedFilename() === `fiora-${months[3]}.png` && fs.readFileSync(file).subarray(1, 4).toString() === 'PNG' && size > 20000, `Se guarda como imagen PNG (${Math.round(size / 1024)} KB)`);
-  if (SHOTS) fs.copyFileSync(file, `${SHOTS}/stats-resumen-mes-imagen.png`);
+  const dims = await A.evaluate(async b64 => { const im = new Image(); im.src = `data:image/png;base64,${b64}`; await im.decode(); return [im.width, im.height]; }, fs.readFileSync(file).toString('base64'));
+  check(dl.suggestedFilename() === `fiora-${months[3]}.png` && fs.readFileSync(file).subarray(1, 4).toString() === 'PNG' && size > 20000 && dims.join() === '1080,1920', `Se guarda como imagen PNG vertical ${dims.join('×')} (${Math.round(size / 1024)} KB)`);
+  if (SHOTS) fs.copyFileSync(file, `${SHOTS}/stats-resumen-imagen.png`);
+  // cerrar: con Escape y con el botón «atrás»
+  await A.keyboard.press('Escape'); await A.waitForTimeout(300);
+  check(!(await A.$('dialog.wr')) && !!(await A.$('.sx-tabs')), 'Escape lo cierra y se vuelve a Estadísticas');
+  await A.click('[data-act="sx-recap-year"]'); await A.waitForSelector('dialog.wr[open]');
+  check(await A.$eval('dialog.wr', d => d.dataset.month) === years[0], 'El botón del año abre el resumen del año');
+  await A.goBack(); await A.waitForTimeout(300);
+  check(!(await A.$('dialog.wr')) && /#\/perfil/.test(A.url()), 'El botón «atrás» lo cierra sin salir de Perfil');
 
   // --- móvil
   const B = await device('B', true);
@@ -136,6 +182,20 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
   check(hs[0] && hs[1], 'Móvil: el calendario se desplaza dentro de su caja y empieza mostrando hoy');
   await B.tap(`.heat i[data-day="${today.k}"]`); await B.waitForTimeout(200);
   check(await B.evaluate(() => !document.querySelector('#tip').hidden), 'Móvil: tocar un día muestra sus datos');
+
+  // resumen en el móvil: tocar a la derecha avanza, a la izquierda vuelve
+  await open(B); await B.tap('[data-act="sx-recap"]'); await B.waitForSelector('dialog.wr[open] .wr-slide.on');
+  const mfr = await B.$eval('.wr-frame', e => [e.getBoundingClientRect().width, innerWidth]);
+  const bAt = () => B.$eval('dialog.wr', d => d.dataset.at);
+  await B.touchscreen.tap(330, 500); await B.waitForTimeout(150); const a1 = await bAt();
+  await B.touchscreen.tap(40, 500); await B.waitForTimeout(150); const a2 = await bAt();
+  check(mfr[0] === mfr[1] && a1 === 'minutes' && a2 === 'intro', 'Móvil: ocupa toda la pantalla; tocar a la derecha avanza y a la izquierda vuelve');
+  if (SHOTS) { await B.touchscreen.tap(330, 500); await B.waitForTimeout(1800); await B.screenshot({ path: `${SHOTS}/stats-resumen-movil.png` }); }
+  await B.tap('[data-wr-close]'); await B.waitForTimeout(300);
+  await B.emulateMedia({ reducedMotion: 'reduce' });
+  await B.tap('[data-act="sx-recap"]'); await B.waitForSelector('dialog.wr[open]'); await B.waitForTimeout(7200);
+  check(await bAt() === 'intro' && await B.$eval('dialog.wr', d => d.classList.contains('paused')), 'Con «reducir movimiento» no avanza solo ni anima');
+  await B.tap('[data-wr-close]');
 
   check(errs.length === 0, `Sin errores en consola${errs.length ? ': ' + errs.slice(0, 4).join(' | ') : ''}`);
   console.log(`\n${ok} comprobaciones correctas, ${fails} fallos`);
