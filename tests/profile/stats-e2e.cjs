@@ -140,16 +140,20 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
   await A.click('[data-wr-pause]'); await A.waitForTimeout(7000);
   check(await at() === 'minutes' && await A.$eval('[data-wr-pause]', b => b.getAttribute('aria-label')) === 'Seguir', 'El botón de pausa lo detiene');
   // todos los estilos: ninguna palabra grande se sale y nada desborda en horizontal
-  const bad = [];
+  const bad = [], leftovers = [];
   for (const p of periods) {
     await A.selectOption('[data-recap-month]', p); await A.waitForSelector(`dialog.wr[data-month="${p}"]`); await A.focus('[data-wr-next]');
     const n = (await slideIds()).length;
     for (let k = 0; k < n; k++) {
       const o = await A.evaluate(() => { for (const an of document.getAnimations()) if (an.effect?.getTiming().iterations !== Infinity) an.finish(); const s = document.querySelector('.wr-slide.on'); return [...s.querySelectorAll('.wr-title, .wr-big')].filter(e => e.scrollWidth > e.parentElement.clientWidth + 1).length + [...s.querySelectorAll('.wr-body > *')].filter(e => { const r = e.getBoundingClientRect(), f = document.querySelector('.wr-frame').getBoundingClientRect(); return r.left < f.left - 1 || r.right > f.right + 1; }).length; });
       if (o) bad.push(`${p}/${await at()}`);
+      // el barrido entre diapositivas termina invisible y los títulos animados no llevan degradado en el contenedor
+      const left = await A.evaluate(() => (getComputedStyle(document.querySelector('.wr-wipe')).opacity !== '0' ? 1 : 0) + [...document.querySelectorAll('.wr-slide.on .kin')].filter(e => getComputedStyle(e).backgroundImage !== 'none').length);
+      if (left) leftovers.push(`${p}/${await at()}`);
       await A.keyboard.press('ArrowRight');
     }
   }
+  check(leftovers.length === 0, `Ningún barrido se queda a medias en pantalla ni ensucia los títulos${leftovers.length ? `: ${leftovers.slice(0, 6).join(', ')}` : ''}`);
   check(bad.length === 0, `En los ${periods.length} periodos, todo cabe sin cortarse${bad.length ? `: ${bad.slice(0, 6).join(', ')}` : ''}`);
   const fr = await A.$eval('.wr-frame', e => { const r = e.getBoundingClientRect(); return [r.width, r.height, r.left]; });
   check(Math.abs(fr[0] - fr[1] * 9 / 16) < 2 && Math.abs(fr[2] - (1280 - fr[0]) / 2) < 2, 'En pantallas anchas se muestra como una story vertical centrada');
