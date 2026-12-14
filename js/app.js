@@ -305,6 +305,7 @@ const MIXES = {
   momento: { get title() { return `Para ${recs.PART_NAMES[daypart()]}`; }, sub: 'Lo que sueles escuchar a estas horas', icon: 'radio', hue: 45, get: () => recs.momentMix(), hideEmpty: true },
 };
 const MOOD_HUE = m => (MOODS.indexOf(m) * 47 + 200) % 360;
+const HOOP = '<img class="hoop" src="img/bastidor.svg" alt="" width="236" height="236" decoding="async">';
 function viewHome() {
   const h = new Date().getHours();
   const hello = h < 6 ? 'Buenas noches' : h < 13 ? 'Buenos días' : h < 21 ? 'Buenas tardes' : 'Buenas noches';
@@ -317,12 +318,17 @@ function viewHome() {
   const newest = albums().sort((a, b) => b.addedAt - a.addedAt).slice(0, 12);
   const topMoods = recs.tagCounts().moods.filter(([, n]) => n >= 3).slice(0, 6);
   show(`<div class="head"><h1>${hello}</h1></div>
-    <div class="mixes">${Object.entries(MIXES).filter(([, m]) => !m.hideEmpty || m.get().length).map(([id, m]) =>
-      `<a class="mix" href="#/mix/${id}"><span class="badge" style="--hue:${m.hue}">${icon(m.icon)}</span><span><b>${m.title}</b><small>${m.sub}</small></span></a>`).join('')}
-      <a class="mix" href="#/favoritos"><span class="badge" style="--hue:340">${icon('heart')}</span><span><b>Canciones que te gustan</b><small>${plural(allTracks().filter(t => isFav(t.id)).length, 'canción', 'canciones')}</small></span></a>
-    </div>
-    ${topMoods.length ? `<h2>Por ambiente</h2><div class="mixes">${topMoods.map(([m, n]) =>
-      `<a class="mix" href="#/ambiente/${enc(m)}"><span class="badge" style="--hue:${MOOD_HUE(m)}">${icon('spark')}</span><span><b style="text-transform:capitalize">${esc(m)}</b><small>${plural(n, 'canción', 'canciones')}</small></span></a>`).join('')}</div>` : ''}
+    ${(() => {
+      // La Mezcla diaria va delante, en su bastidor bordado; el resto de mezclas, en una fila de retales.
+      const mixes = Object.entries(MIXES).filter(([, m]) => !m.hideEmpty || m.get().length);
+      const d = MIXES.diaria;
+      const patch = (href, id, ic, title, sub = '', tip = '') => `<a class="patch-card" href="${href}" data-mix="${id}"${tip ? ` title="${tip}"` : ''}><span class="pw"><span class="patch">${icon(ic)}</span></span><span class="patch-text"><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span></a>`;
+      return `<a class="mix feature" href="#/mix/diaria">${HOOP}<span><span class="kind">Hecha para ti</span><b>${d.title}</b><small>${d.sub}</small></span></a>
+    <div class="patches">${mixes.filter(([id]) => id !== 'diaria').map(([id, m]) => patch(`#/mix/${id}`, id, m.icon, m.title, '', m.sub)).join('')}${
+      patch('#/favoritos', 'favoritos', 'heart', 'Canciones que te gustan', plural(allTracks().filter(t => isFav(t.id)).length, 'canción', 'canciones'))}</div>`;
+    })()}
+    ${topMoods.length ? `<h2>Por ambiente</h2><div class="weaves">${topMoods.map(([m, n]) =>
+      `<a class="weave" href="#/ambiente/${enc(m)}" aria-label="${esc(m)}: ${plural(n, 'canción', 'canciones')}"><b>${esc(m)}</b><span>${n}</span></a>`).join('')}</div>` : ''}
     ${recent.length ? `<h2>Escuchado hace poco</h2>${rows(recent)}` : ''}
     ${newest.length ? `<h2>Álbumes recientes</h2><div class="strip">${newest.map(albumCard).join('')}</div>` : ''}`);
 }
@@ -331,7 +337,7 @@ function viewMix(id) {
   const m = MIXES[id];
   if (!m) return viewHome();
   const tracks = m.get();
-  show(`<div class="hero"><span class="cover" style="--hue:${m.hue}"><i>${icon(m.icon)}</i></span>
+  show(`<div class="hero">${id === 'diaria' ? HOOP : `<span class="cover" style="--hue:${m.hue}"><i>${icon(m.icon)}</i></span>`}
       <div class="info"><div class="kind">Hecha para ti</div><h1>${m.title}</h1><p>${m.sub} · ${plural(tracks.length, 'canción', 'canciones')}</p>${playButtons(tracks)}</div></div>
     ${tracks.length ? rows(tracks) : empty('spark', 'Aún no hay nada aquí', 'Escucha música durante unos días y esta lista se irá llenando.')}`);
 }
@@ -3404,7 +3410,7 @@ function renderNow() {
     <div class="body"><div class="left">
       <div class="stage" data-swipe-now>${cover(t)}</div>
       <div class="meta"><div><b>${esc(t.title)}</b><span>${artistLinks(t)}${t.album && inLibrary(t) ? ` · ${albumLink(t)}` : ''}</span>
-        ${[...(t.genres || []), ...(t.moods || [])].length ? `<span class="tags">${esc([...(t.genres || []).slice(0, 2), ...(t.moods || []).slice(0, 3)].join(' · '))}</span>` : ''}</div>
+        ${[...(t.genres || []), ...(t.moods || [])].length ? `<span class="tags">${[...(t.genres || []).slice(0, 2).map(g => `<span class="g">${esc(g)}</span>`), ...(t.moods || []).slice(0, 3).map(m => `<span class="m">${esc(m)}</span>`)].join(' ')}</span>` : ''}</div>
         ${inLibrary(t) ? `<button class="icon-btn fav js-fav" data-act="now-fav" aria-label="Me gusta">${icon('heart')}</button>` : ''}</div>
       <div><input type="range" class="js-seek" min="0" max="1000" value="0" aria-label="Posición" style="width:100%">
         <div class="times"><span class="js-cur">0:00</span><span class="js-dur"></span></div></div>
