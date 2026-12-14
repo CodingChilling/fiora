@@ -118,7 +118,14 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
   const goTo = async id => { for (let k = 0; k < 20 && await at() !== id; k++) await A.keyboard.press('ArrowRight'); return await at() === id; };
   await A.click('[data-wr-pause]');
   const rec = await recOf(months[0]);
-  await goTo('minutes'); await A.waitForTimeout(1600);
+  const intro = await A.evaluate(() => { const t = document.querySelector('.wr-slide.on .wr-title'); return { chars: t.querySelectorAll('.ch').length, sr: t.querySelector('.wr-sr').textContent, ring: !!document.querySelector('.wr-slide.on > .wr-ring'), ghost: !!document.querySelector('.wr-slide.on .wr-ghost') }; });
+  check(intro.chars === intro.sr.length && intro.ring && intro.ghost, `Portada con letras que entran una a una (${intro.sr}), sello giratorio y palabra gigante de fondo`);
+  await A.keyboard.press('ArrowRight');
+  const trans = await A.evaluate(() => [!!document.querySelector('.wr-slide.out'), document.querySelector('.wr-slide.on').classList.contains('enter'), document.querySelector('dialog.wr').classList.contains('go')]);
+  await A.waitForTimeout(1600);
+  const after = await A.evaluate(() => [!!document.querySelector('.wr-slide.out'), document.querySelectorAll('.wr-fx .wr-pop i').length, document.querySelector('.wr-slide.on .wr-num').classList.contains('hit')]);
+  check(trans.every(Boolean) && !after[0], 'Al pasar de diapositiva hay transición de salida y de entrada con el barrido del estilo');
+  check(after[1] > 10 && after[2], `Al terminar la cuenta, el número da un golpe y suelta ${after[1]} chispas`);
   const minTxt = await A.innerText('.wr-slide.on');
   check(minTxt.includes(String(rec.min)) && minTxt.includes(`${rec.days}`) && minTxt.includes(`de ${rec.elapsed} días`), `Minutos del mes con su cuenta animada (${rec.min} min, ${rec.days} de ${rec.elapsed} días)`);
   const allText = await A.$$eval('.wr-slide', s => s.map(x => x.textContent).join(' '));
@@ -138,7 +145,7 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
     await A.selectOption('[data-recap-month]', p); await A.waitForSelector(`dialog.wr[data-month="${p}"]`); await A.focus('[data-wr-next]');
     const n = (await slideIds()).length;
     for (let k = 0; k < n; k++) {
-      const o = await A.evaluate(() => { for (const an of document.getAnimations()) if (an.effect?.getTiming().iterations !== Infinity) an.finish(); const s = document.querySelector('.wr-slide.on'); return [...s.querySelectorAll('.wr-title, .wr-big')].filter(e => e.scrollWidth > e.clientWidth + 1).length + [...s.querySelectorAll('.wr-body > *')].filter(e => { const r = e.getBoundingClientRect(), f = document.querySelector('.wr-frame').getBoundingClientRect(); return r.left < f.left - 1 || r.right > f.right + 1; }).length; });
+      const o = await A.evaluate(() => { for (const an of document.getAnimations()) if (an.effect?.getTiming().iterations !== Infinity) an.finish(); const s = document.querySelector('.wr-slide.on'); return [...s.querySelectorAll('.wr-title, .wr-big')].filter(e => e.scrollWidth > e.parentElement.clientWidth + 1).length + [...s.querySelectorAll('.wr-body > *')].filter(e => { const r = e.getBoundingClientRect(), f = document.querySelector('.wr-frame').getBoundingClientRect(); return r.left < f.left - 1 || r.right > f.right + 1; }).length; });
       if (o) bad.push(`${p}/${await at()}`);
       await A.keyboard.press('ArrowRight');
     }
@@ -194,7 +201,10 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
   await B.tap('[data-wr-close]'); await B.waitForTimeout(300);
   await B.emulateMedia({ reducedMotion: 'reduce' });
   await B.tap('[data-act="sx-recap"]'); await B.waitForSelector('dialog.wr[open]'); await B.waitForTimeout(7200);
-  check(await bAt() === 'intro' && await B.$eval('dialog.wr', d => d.classList.contains('paused')), 'Con «reducir movimiento» no avanza solo ni anima');
+  const stillIntro = await bAt() === 'intro';
+  await B.tap('[data-wr-next]');
+  const calm = await B.evaluate(() => [!!document.querySelector('.wr-ghost'), !!document.querySelector('.wr-slide.out'), document.querySelectorAll('.wr-fx .wr-pop').length]);
+  check(stillIntro && await B.$eval('dialog.wr', d => d.classList.contains('paused') && d.dataset.at === 'minutes') && !calm[0] && !calm[1] && calm[2] === 0, 'Con «reducir movimiento» no avanza solo, ni hay transiciones, palabras de fondo ni chispas');
   await B.tap('[data-wr-close]');
 
   check(errs.length === 0, `Sin errores en consola${errs.length ? ': ' + errs.slice(0, 4).join(' | ') : ''}`);

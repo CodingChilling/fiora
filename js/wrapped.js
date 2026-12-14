@@ -53,7 +53,17 @@ export const PERSONAS = {
   melomano: { name: 'Pura melomanía', text: v => `${n(v)} canciones y ninguna etiqueta que te encierre.` },
 };
 
-const DUR = 6500;                 // milisegundos por diapositiva
+const DUR = 6500;                 // milisegundos por diapositiva (algunas duran más o menos)
+// Composición de cada diapositiva: varía con el estilo y la posición para que no se repita.
+const LAYS = ['left', 'center', 'low', 'high', 'right'];
+const FREE = new Set(['intro', 'record', 'persona', 'creature', 'alltime', 'minutes', 'compare', 'sessions']);   // las que admiten texto a la derecha
+const SCRAMBLE = new Set(['terminal', 'neon', 'chrome']);   // estilos cuyos números se «sortean» antes de fijarse
+function layoutFor(id, i, ti) {
+  if (id === 'final') return 'center';
+  const l = LAYS[(i * 3 + ti * 2) % LAYS.length];
+  return l === 'right' && !FREE.has(id) ? 'left' : l;
+}
+const ghostRow = w => `<span>${`${w} · `.repeat(6)}</span>`;
 let CSS_READY = null;
 /** La hoja de estilos se carga la primera vez (no pesa en el arranque de la app). */
 function loadCss() {
@@ -78,15 +88,21 @@ export function buildSlides(r, extra = {}, esc = s => s) {
   const big = (i, html, cls = '') => `<p class="wr-big ${cls}" style="--i:${i}">${html}</p>`;
   const t = (i, html) => `<p class="wr-t" style="--i:${i}">${html}</p>`;
   const count = v => `<span data-n="${v}">${n(v)}</span>`;
+  // palabras grandes que entran letra a letra (el texto real va aparte para los lectores de pantalla)
+  const kin = text => `<span class="wr-sr">${esc(text)}</span><span class="wr-kin" aria-hidden="true">${String(text).split(' ').map(w => `<span class="w">${[...w].map(ch => `<span class="ch" style="--c:${c++}">${esc(ch)}</span>`).join('')}</span>`).join(' ')}</span>`;
+  let c = 0;
+  const kbig = (i, text, cls = '') => { c = 0; return `<p class="wr-big kin ${cls}" style="--i:${i}">${kin(text)}</p>`; };
   const S = [];
-  const add = (id, body, label) => S.push({ id, body, label });
+  // ghost: la palabra que cruza el fondo de esa diapositiva; dur: cuánto dura
+  const add = (id, body, label, ghost = '', dur = DUR) => S.push({ id, body, label, ghost: String(ghost), dur });
 
   // 1. portada
   add('intro', `${k(0, r.year ? 'Fiora presenta' : 'Tu resumen de')}
-    <h2 class="wr-title" style="--i:1">${esc(r.year ? P : MONTHS[+P.slice(5, 7) - 1])}</h2>
+    <h2 class="wr-title kin" style="--i:1">${(c = 0, kin(r.year ? P : MONTHS[+P.slice(5, 7) - 1]))}</h2>
     ${r.year ? t(2, 'Un año entero de música, en unas pocas pantallas.') : t(2, esc(P.slice(0, 4)))}
     ${r.running ? `<p class="wr-note" style="--i:3">${r.year ? 'El año' : 'El mes'} sigue en curso: los números cuentan hasta hoy.</p>` : ''}
-    <p class="wr-hint" style="--i:4">Toca a la derecha para avanzar</p>`, `Portada: ${full}`);
+    <p class="wr-hint" style="--i:4">Toca a la derecha para avanzar</p>
+    ${ring(`FIORA · ${full.toUpperCase()} · TU RESUMEN · `)}`, `Portada: ${full}`, r.year ? P : MONTHS[+P.slice(5, 7) - 1], 5200);
 
   // 2. minutos
   const equiv = r.min >= 1440 ? `eso son <b>${dec(r.min / 1440)} días</b> enteros sin parar` : r.min >= 120 ? `eso son <b>${dec(r.min / 60)} horas</b> de música` : `en <b>${n(r.plays)}</b> ${r.plays === 1 ? 'canción' : 'canciones'}`;
@@ -94,15 +110,15 @@ export function buildSlides(r, extra = {}, esc = s => s) {
     ${big(1, count(r.min), 'wr-num')}<p class="wr-u" style="--i:2">minutos</p>${t(3, equiv)}
     ${r.year ? '' : `<div class="wr-cal" style="--i:4" aria-hidden="true">${calendar(r)}</div>`}
     ${t(5, `Con música <b>${n(r.days)}</b> de ${n(r.elapsed)} días${r.plays ? ` · <b>${n(r.plays)}</b> canciones` : ''}`)}`,
-  `${n(r.min)} minutos de música en ${n(r.days)} días`);
+  `${n(r.min)} minutos de música en ${n(r.days)} días`, 'minutos', 7000);
 
   // 3. el año mes a mes
   if (r.year && r.topIndex >= 0) {
     const mx = Math.max(1, ...r.series);
-    add('months', `${k(0, 'Tu año, mes a mes')}${big(1, esc(MONTHS[r.topIndex]), 'wr-word')}
+    add('months', `${k(0, 'Tu año, mes a mes')}${kbig(1, MONTHS[r.topIndex], 'wr-word')}
       ${t(2, `fue tu mes más musical: <b>${mins(r.series[r.topIndex])}</b>`)}
       <div class="wr-bars" style="--i:3" aria-hidden="true">${r.series.map((v, i) => `<span class="${i === r.topIndex ? 'top' : ''}" style="--h:${(v / mx) * 100}%;--j:${i}"><i></i><small>${MONTHS[i][0].toUpperCase()}</small></span>`).join('')}</div>`,
-    `Tu mes con más música: ${MONTHS[r.topIndex]}`);
+    `Tu mes con más música: ${MONTHS[r.topIndex]}`, MONTHS[r.topIndex]);
   }
 
   // 4. comparado con el periodo anterior
@@ -114,39 +130,39 @@ export function buildSlides(r, extra = {}, esc = s => s) {
       <div class="wr-vs" style="--i:3" aria-hidden="true">
         <span style="--w:${(r.prev.min / mx) * 100}%"><small>${esc(prevName)}</small><i></i><b>${mins(r.prev.min)}</b></span>
         <span class="now" style="--w:${(r.min / mx) * 100}%"><small>${esc(full)}</small><i></i><b>${mins(r.min)}</b></span></div>`,
-    `${same ? 'Igual que' : `${Math.abs(r.change)} % ${up ? 'más' : 'menos'} que`} en ${prevName}`);
+    `${same ? 'Igual que' : `${Math.abs(r.change)} % ${up ? 'más' : 'menos'} que`} en ${prevName}`, up ? 'más' : same ? 'igual' : 'menos');
   }
 
   // 5. día récord y racha
   if (r.best) {
-    add('record', `${k(0, 'Tu día récord')}${big(1, esc(dayName(r.best.key)), 'wr-word')}
+    add('record', `${k(0, 'Tu día récord')}${kbig(1, dayName(r.best.key), 'wr-word')}
       ${t(2, `<b>${mins(r.best.min)}</b> y <b>${n(r.best.plays)}</b> ${r.best.plays === 1 ? 'canción' : 'canciones'} en un solo día`)}
       ${r.streak > 1 ? `<div class="wr-stamp" style="--i:3"><b data-n="${r.streak}">${n(r.streak)}</b><span>días seguidos<br>con música</span></div>` : ''}`,
-    `Día récord: ${dayName(r.best.key)}`);
+    `Día récord: ${dayName(r.best.key)}`, 'récord');
   }
 
   // 6. tu momento del día (o tu día de la semana)
   if (r.slotsTotal) {
     const mx = Math.max(1, ...r.slots);
-    add('clock', `${k(0, 'Tu momento')}${big(1, esc(SLOT(r.topSlot)), 'wr-word')}
+    add('clock', `${k(0, 'Tu momento')}${kbig(1, SLOT(r.topSlot), 'wr-word')}
       ${t(2, `es cuando más suena Fiora: <b>${pctOf(r.slots[r.topSlot] / r.slotsTotal)} %</b> de tus canciones`)}
       <div class="wr-bars slots" style="--i:3" aria-hidden="true">${r.slots.map((v, i) => `<span class="${i === r.topSlot ? 'top' : ''}" style="--h:${(v / mx) * 100}%;--j:${i}"><i></i><small>${i * 3}h</small></span>`).join('')}</div>
       ${r.topWeekday >= 0 ? t(4, `Y tu día favorito: <b>el ${DAYS[r.topWeekday]}</b>`) : ''}`,
-    `Tu franja: ${SLOT(r.topSlot)}`);
+    `Tu franja: ${SLOT(r.topSlot)}`, `${r.topSlot * 3}:00`);
   } else if (r.topWeekday >= 0) {
     const mx = Math.max(1, ...r.weekday);
-    add('clock', `${k(0, 'Tu día de la semana')}${big(1, esc(DAYS[r.topWeekday]), 'wr-word')}
+    add('clock', `${k(0, 'Tu día de la semana')}${kbig(1, DAYS[r.topWeekday], 'wr-word')}
       ${t(2, `<b>${mins(r.weekday[r.topWeekday])}</b> de música en ${DAYS[r.topWeekday]}`)}
       <div class="wr-bars" style="--i:3" aria-hidden="true">${r.weekday.map((v, i) => `<span class="${i === r.topWeekday ? 'top' : ''}" style="--h:${(v / mx) * 100}%;--j:${i}"><i></i><small>${DAYS[i][0].toUpperCase()}</small></span>`).join('')}</div>`,
-    `Tu día: ${DAYS[r.topWeekday]}`);
+    `Tu día: ${DAYS[r.topWeekday]}`, DAYS[r.topWeekday]);
   }
 
   // 7. géneros
   if (r.genres.length) {
-    add('genres', `${k(0, 'Lo que más sonó')}${big(1, esc(r.genres[0].name), 'wr-word')}
+    add('genres', `${k(0, 'Lo que más sonó')}${kbig(1, r.genres[0].name, 'wr-word')}
       ${t(2, `<b>${pctOf(r.genres[0].share)} %</b> de tus escuchas`)}
       <ol class="wr-rank" style="--i:3">${r.genres.map((g, i) => `<li style="--j:${i};--w:${Math.max(4, g.share * 100 / r.genres[0].share)}%"><b>${i + 1}</b><span>${esc(g.name)}</span><i></i><small>${pctOf(g.share)} %</small></li>`).join('')}</ol>`,
-    `Género principal: ${r.genres[0].name}`);
+    `Género principal: ${r.genres[0].name}`, r.genres[0].name);
   }
 
   // 8. descubrimientos
@@ -157,7 +173,7 @@ export function buildSlides(r, extra = {}, esc = s => s) {
         <div><b data-n="${r.newArtists}">${n(r.newArtists)}</b><span>${r.newArtists === 1 ? 'artista nuevo' : 'artistas nuevos'}</span></div>
         <div><b data-n="${r.comebacks}">${n(r.comebacks)}</b><span>${r.comebacks === 1 ? 'reencuentro' : 'reencuentros'}</span></div></div>
       ${t(2, 'Un reencuentro es una canción que llevaba más de 60 días sin sonar.')}`,
-    `${n(r.newTracks)} canciones nuevas y ${n(r.newArtists)} artistas nuevos`);
+    `${n(r.newTracks)} canciones nuevas y ${n(r.newArtists)} artistas nuevos`, 'nuevo');
   }
 
   // 9. sesiones
@@ -166,7 +182,7 @@ export function buildSlides(r, extra = {}, esc = s => s) {
     add('sessions', `${k(0, 'Tus sesiones')}${big(1, count(r.sessions), 'wr-num')}<p class="wr-u" style="--i:2">${r.sessions === 1 ? 'sesión' : 'sesiones'} de música</p>
       <div class="wr-duo" style="--i:3"><div><small>la más larga</small><b>${mins(r.longest)}</b></div><div><small>de media</small><b>${mins(r.avgSession)}</b></div></div>
       ${fin !== null ? t(4, `Terminaste el <b>${fin} %</b> de las canciones que empezaste`) : ''}`,
-    `${n(r.sessions)} sesiones, la más larga de ${mins(r.longest)}`);
+    `${n(r.sessions)} sesiones, la más larga de ${mins(r.longest)}`, 'play');
   }
 
   // 10. radio
@@ -174,32 +190,32 @@ export function buildSlides(r, extra = {}, esc = s => s) {
     add('radio', `${k(0, 'En la radio')}${big(1, count(r.radioMin), 'wr-num')}<p class="wr-u" style="--i:2">minutos de emisoras</p>
       ${r.countries.length ? `<ul class="wr-flags" style="--i:3">${r.countries.slice(0, 5).map((c, i) => `<li style="--j:${i}"><span>${flag(c.cc) || '📻'}</span><b>${esc(countryName(c.cc) || c.cc)}</b><small>${mins(c.min)}</small></li>`).join('')}</ul>
         ${t(4, r.countries.length === 1 ? 'Un país en las ondas.' : `<b>${r.countries.length}</b> países en las ondas.`)}` : ''}`,
-    `${n(r.radioMin)} minutos de radio`);
+    `${n(r.radioMin)} minutos de radio`, 'radio');
   }
 
   // 11. de siempre (las escuchas por canción no se guardan por mes ni por año)
   if (extra.topTrack) {
     add('alltime', `${k(0, 'Y de siempre…')}
       <div class="wr-disc" style="--i:1" aria-hidden="true"><i></i></div>
-      ${big(2, esc(extra.topTrack.title), 'wr-word wr-song')}${t(3, esc(extra.topTrack.artist || ''))}
+      ${kbig(2, extra.topTrack.title, 'wr-word wr-song')}${t(3, esc(extra.topTrack.artist || ''))}
       <p class="wr-note" style="--i:4">Tu canción de siempre: ${n(extra.topTrack.plays)} escuchas en total${extra.topArtist ? ` · tu artista de siempre: <b>${esc(extra.topArtist.name)}</b>` : ''}. Las escuchas por canción no se guardan por mes.</p>`,
-    `Tu canción de siempre: ${extra.topTrack.title}`);
+    `Tu canción de siempre: ${extra.topTrack.title}`, extra.topTrack.title);
   }
 
   // 12. criatura
   if (extra.creature) {
     add('creature', `${k(0, 'Tu criatura sonora')}
       <div class="wr-orb" style="--i:1;--oc:${esc(extra.creature.color || '#fff')}" aria-hidden="true"></div>
-      ${big(2, esc(extra.creature.name), 'wr-word')}${t(3, esc(extra.creature.sub || ''))}`,
-    `Tu criatura: ${extra.creature.name}`);
+      ${kbig(2, extra.creature.name, 'wr-word')}${t(3, esc(extra.creature.sub || ''))}`,
+    `Tu criatura: ${extra.creature.name}`, extra.creature.name);
   }
 
   // 13. perfil
   const per = PERSONAS[r.persona.id] || PERSONAS.melomano;
   add('persona', `${k(0, r.year ? 'Este año has sido' : 'Este mes has sido')}
     <div class="wr-burst" style="--i:1" aria-hidden="true"></div>
-    ${big(2, esc(per.name), 'wr-word wr-persona')}${t(3, esc(per.text(r.persona.v)))}`,
-  `Tu perfil: ${per.name}`);
+    ${kbig(2, per.name, 'wr-word wr-persona')}${t(3, esc(per.text(r.persona.v)))}`,
+  `Tu perfil: ${per.name}`, per.name, 7500);
 
   // 14. final, para compartir
   add('final', `<div class="wr-card" style="--i:0">
@@ -213,9 +229,19 @@ export function buildSlides(r, extra = {}, esc = s => s) {
       </dl>
       <p class="wr-card-p">${esc(per.name)}</p></div>
     <div class="wr-actions" style="--i:1"><button class="wr-btn primary" data-ok>Guardar imagen</button><button class="wr-btn" data-wr-again>Ver otra vez</button></div>
-    <p class="wr-note" style="--i:2">La imagen se crea en este dispositivo; no se sube a ningún sitio.</p>`,
-  `Resumen final de ${full}`);
+    <p class="wr-note" style="--i:2">La imagen se crea en este dispositivo; no se sube a ningún sitio.</p>
+    ${ring(`${full.toUpperCase()} · HECHO CON FIORA · `, 'end')}`,
+  `Resumen final de ${full}`, 'fiora');
   return S;
+}
+
+/** Sello redondo con texto girando (SVG en línea). */
+let ringN = 0;
+function ring(text, cls = '') {
+  const id = `wr-ring-${++ringN}`;
+  return `<svg class="wr-ring ${cls}" viewBox="0 0 200 200" aria-hidden="true"><defs><path id="${id}" d="M100,100 m-78,0 a78,78 0 1,1 156,0 a78,78 0 1,1 -156,0"/></defs>
+    <circle cx="100" cy="100" r="56"/><text><textPath href="#${id}" textLength="485">${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</textPath></text>
+    <text class="wr-ring-c" x="100" y="112" text-anchor="middle">♪</text></svg>`;
 }
 
 /** Los días del mes en una cuadrícula de lunes a domingo; la intensidad es la música de cada día. */
@@ -362,13 +388,13 @@ export async function openWrapped(ctx) {
   const dlg = document.createElement('dialog');
   dlg.className = 'wr recap';
   document.body.append(dlg);
-  let r, extra, slides, cur = 0, paused = reduce, timer = 0, raf = 0, startAt = 0, left = DUR, down = null;
+  let r, extra, slides, cur = 0, paused = reduce, timer = 0, raf = 0, startAt = 0, left = DUR, down = null, burstT = 0, closed = false;
   const $ = s => dlg.querySelector(s), $$ = s => [...dlg.querySelectorAll(s)];
   const esc = ctx.esc;
 
   function render(period) {
     r = ctx.recap(period); extra = ctx.extra(period); slides = buildSlides(r, extra, esc);
-    const T = r.year ? GALA : themeFor(period);
+    const T = r.year ? GALA : themeFor(period), ti = r.year ? 12 : THEMES.indexOf(T);
     dlg.dataset.theme = T.id; dlg.dataset.month = period; dlg.setAttribute('aria-label', `Resumen de ${periodName(period)}`);
     const years = ctx.periods.filter(p => p.length === 4), months = ctx.periods.filter(p => p.length === 7);
     dlg.innerHTML = `<div class="wr-frame">
@@ -384,12 +410,17 @@ export async function openWrapped(ctx) {
           <button class="wr-ic" data-wr-close aria-label="Cerrar el resumen">✕</button>
         </div>
       </div>
-      <div class="wr-stage">${slides.map((s, i) => `<section class="wr-slide" data-slide="${s.id}" aria-roledescription="diapositiva" aria-label="${i + 1} de ${slides.length}: ${esc(s.label)}" hidden><div class="wr-body">${s.body}</div></section>`).join('')}</div>
+      <div class="wr-stage">${slides.map((s, i) => `<section class="wr-slide" data-slide="${s.id}" data-lay="${layoutFor(s.id, i, ti)}" aria-roledescription="diapositiva" aria-label="${i + 1} de ${slides.length}: ${esc(s.label)}" hidden>
+        ${s.ghost && !reduce ? `<div class="wr-ghost" aria-hidden="true"><p>${ghostRow(esc(s.ghost))}${ghostRow(esc(s.ghost))}</p><p>${ghostRow(esc(s.ghost))}${ghostRow(esc(s.ghost))}</p></div>` : ''}
+        <div class="wr-body">${s.body}</div></section>`).join('')}</div>
+      <div class="wr-wipe" aria-hidden="true"></div><div class="wr-fx" aria-hidden="true"></div>
       <div class="wr-nav"><button class="wr-ic" data-wr-prev aria-label="Anterior">‹</button><span class="wr-count" aria-live="polite"></span><button class="wr-ic" data-wr-next aria-label="Siguiente">›</button></div>
     </div>`;
     // tamaño de los textos grandes según la palabra más larga (para que quepan sin cortarse)
-    for (const el of $$('.wr-title, .wr-big')) el.style.setProperty('--len', Math.max(3, ...el.textContent.trim().split(/\s+/).map(w => w.length)));
-    cur = 0; show(0);
+    for (const el of $$('.wr-title, .wr-big')) el.style.setProperty('--len', Math.max(3, ...(el.querySelector('.wr-sr') || el).textContent.trim().split(/\s+/).map(w => w.length)));
+    // el sello giratorio va fuera del bloque de texto (que en algunos estilos está girado o es de cristal)
+    for (const rg of $$('.wr-body > .wr-ring')) rg.parentElement.before(rg);
+    cur = -1; show(0); wipe();
   }
 
   function setPaused(p) {
@@ -404,41 +435,89 @@ export async function openWrapped(ctx) {
     if (paused || cur === slides.length - 1) return;
     timer = setTimeout(() => show(cur + 1), left);
   }
+  /** Destello o barrido propio del estilo entre diapositivas. */
+  function wipe() {
+    if (reduce) return;
+    const T = r.year ? GALA : themeFor(r.period);
+    dlg.style.setProperty('--wwc', [T.a, T.b, T.c][Math.max(0, cur) % 3]);
+    dlg.classList.remove('go'); void dlg.offsetWidth; dlg.classList.add('go');
+  }
   function show(i) {
     i = Math.max(0, Math.min(slides.length - 1, i));
-    const secs = $$('.wr-slide');
-    secs.forEach((s, j) => { s.hidden = j !== i; s.classList.toggle('on', j === i); });
+    const secs = $$('.wr-slide'), prev = cur, moving = prev >= 0 && prev !== i && !reduce;
+    dlg.classList.toggle('back', i < prev);
+    secs.forEach((s, j) => {
+      if (j === i) { s.hidden = false; s.classList.remove('out'); s.classList.add('on'); s.classList.toggle('enter', moving); }
+      else if (moving && j === prev) {
+        // la que se va se queda un momento para su animación de salida
+        s.classList.remove('on', 'enter'); s.classList.add('out');
+        setTimeout(() => { if (!s.classList.contains('on')) { s.classList.remove('out'); s.hidden = true; } }, 650);
+      } else if (!s.classList.contains('out')) { s.hidden = true; s.classList.remove('on', 'enter'); }
+    });
+    if (moving) wipe();
+    clearTimeout(burstT); for (const x of dlg.querySelectorAll('.wr-fx .wr-pop')) x.remove();
     $$('.wr-prog span').forEach((s, j) => { s.className = j < i ? 'done' : ''; if (j === i) { void s.offsetWidth; s.className = 'cur'; } });
     dlg.style.setProperty('--s', i); dlg.style.setProperty('--sn', i + 1); dlg.dataset.at = slides[i].id;
-    const bar = $$('.wr-prog span')[i]; bar?.style.setProperty('--dur', `${DUR}ms`);
+    const bar = $$('.wr-prog span')[i]; bar?.style.setProperty('--dur', `${slides[i].dur}ms`);
     $('.wr-count').textContent = `${i + 1} / ${slides.length}`;
-    cur = i; left = DUR; fit(secs[i]); countUp(secs[i]); arm();
+    cur = i; left = slides[i].dur; fit(secs[i]); countUp(secs[i]); arm();
+    const id = slides[i].id;
+    if (id === 'persona') burstT = setTimeout(() => burst(secs[i].querySelector('.wr-persona'), 46, true), 650);
+    else if (id === 'final') burstT = setTimeout(() => burst(secs[i].querySelector('.wr-card-big'), 60, true), 350);
+    else if (id === 'record') burstT = setTimeout(() => burst(secs[i].querySelector('.wr-stamp') || secs[i].querySelector('.wr-big'), 24), 1500);
+    else if (id === 'intro') burstT = setTimeout(() => burst(secs[i].querySelector('.wr-title'), 30), 900);
     if (cur === slides.length - 1) dlg.classList.add('end'); else dlg.classList.remove('end');
   }
   /** Reduce los textos grandes hasta que ninguna palabra se salga (cada letra del sistema mide distinto). */
   function fit(sec) {
     for (const el of sec.querySelectorAll('.wr-title, .wr-big, .wr-card-big b')) {
       el.style.fontSize = '';
-      for (let k = 0, size = parseFloat(getComputedStyle(el).fontSize); k < 14 && el.scrollWidth > el.clientWidth + 1; k++) { size *= 0.92; el.style.fontSize = `${size}px`; }
+      // se compara con el ancho disponible (el del bloque), no con el de la propia palabra
+      const room = () => el.parentElement.clientWidth;
+      for (let k = 0, size = parseFloat(getComputedStyle(el).fontSize); k < 14 && el.scrollWidth > room() + 1; k++) { size *= 0.92; el.style.fontSize = `${size}px`; }
     }
   }
   function countUp(sec) {
     cancelAnimationFrame(raf);
     const els = [...sec.querySelectorAll('[data-n]')];
+    for (const el of els) el.closest('.wr-num, .wr-trio div, .wr-stamp')?.classList.remove('hit');
     if (reduce || !els.length) return;
-    const t0 = performance.now(), D = 1300;
+    const t0 = performance.now(), D = 1400, mix = SCRAMBLE.has(dlg.dataset.theme);
     const step = now => {
       const p = Math.min(1, (now - t0) / D), e = 1 - Math.pow(1 - p, 3);
-      for (const el of els) el.textContent = n(Math.round(+el.dataset.n * e));
-      if (p < 1) raf = requestAnimationFrame(step);
+      for (const el of els) {
+        const fin = n(+el.dataset.n);
+        // «sorteo»: cada cifra cambia al azar hasta que le toca fijarse, de izquierda a derecha
+        el.textContent = mix ? [...fin].map((ch, k) => (/\d/.test(ch) && p < (k + 1) / (fin.length + 1) ? String(Math.floor(Math.random() * 10)) : ch)).join('') : n(Math.round(+el.dataset.n * e));
+      }
+      if (p < 1) { raf = requestAnimationFrame(step); return; }
+      // golpe final y chispas desde el número grande
+      els.forEach((el, k) => { const box = el.closest('.wr-num, .wr-trio div, .wr-stamp'); if (box) setTimeout(() => box.classList.add('hit'), k * 120); });
+      const main = sec.querySelector('.wr-num');
+      if (main) burst(main, 34);
     };
     raf = requestAnimationFrame(step);
   }
+  /** Chispas/confeti que salen de un elemento, con los colores y la forma del estilo. */
+  function burst(el, count = 30, big = false) {
+    if (reduce || !el || closed) return;
+    const fx = $('.wr-fx'), fb = $('.wr-frame').getBoundingClientRect(), b = el.getBoundingClientRect();
+    if (!fx || !b.width) return;
+    const T = r.year ? GALA : themeFor(r.period), cols = [T.a, T.b, T.c, T.fg];
+    const box = document.createElement('div');
+    box.className = 'wr-pop'; box.style.left = `${b.left - fb.left + b.width / 2}px`; box.style.top = `${b.top - fb.top + b.height / 2}px`;
+    let html = '';
+    for (let k = 0; k < count; k++) {
+      const a = Math.random() * Math.PI * 2, d = (big ? 140 : 70) + Math.random() * (big ? 300 : 170);
+      html += `<i style="--dx:${(Math.cos(a) * d).toFixed(0)}px;--dy:${(Math.sin(a) * d - (big ? 60 : 30)).toFixed(0)}px;--r:${Math.round(Math.random() * 720 - 360)}deg;--sz:${(6 + Math.random() * (big ? 12 : 8)).toFixed(1)}px;--col:${cols[k % cols.length]};--d:${Math.round(Math.random() * 120)}ms"></i>`;
+    }
+    box.innerHTML = html; fx.append(box);
+    setTimeout(() => box.remove(), 1900);
+  }
 
-  let closed = false;
   function close() {
     if (closed) return; closed = true;
-    clearTimeout(timer); cancelAnimationFrame(raf);
+    clearTimeout(timer); clearTimeout(burstT); cancelAnimationFrame(raf);
     removeEventListener('popstate', onPop); document.removeEventListener('keydown', onKey);
     if (dlg.open) dlg.close();
     dlg.remove();
@@ -480,7 +559,23 @@ export async function openWrapped(ctx) {
     if (!d.was) setPaused(false);
     if (held > 350 || e.target.closest('button, select, label, a')) return;
     const box = $('.wr-frame').getBoundingClientRect();
+    if (!reduce) {
+      const tap = document.createElement('i'); tap.className = 'wr-tap';
+      tap.style.left = `${e.clientX - box.left}px`; tap.style.top = `${e.clientY - box.top}px`;
+      $('.wr-fx')?.append(tap); setTimeout(() => tap.remove(), 600);
+    }
     show((e.clientX - box.left) < box.width * 0.3 ? cur - 1 : cur + 1);
+  });
+  // los adornos se mueven un poco con el dedo o el ratón (profundidad)
+  let pr = 0;
+  dlg.addEventListener('pointermove', e => {
+    if (reduce || pr) return;
+    pr = requestAnimationFrame(() => {
+      pr = 0; const f = $('.wr-frame'); if (!f) return;
+      const b = f.getBoundingClientRect();
+      f.style.setProperty('--px', (((e.clientX - b.left) / b.width) * 2 - 1).toFixed(3));
+      f.style.setProperty('--py', (((e.clientY - b.top) / b.height) * 2 - 1).toFixed(3));
+    });
   });
   dlg.addEventListener('pointercancel', () => { if (down && !down.was) setPaused(false); down = null; });
   const onKey = e => {
