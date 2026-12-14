@@ -327,8 +327,8 @@ function viewHome() {
     <div class="patches">${mixes.filter(([id]) => id !== 'diaria').map(([id, m]) => patch(`#/mix/${id}`, id, m.icon, m.title, '', m.sub)).join('')}${
       patch('#/favoritos', 'favoritos', 'heart', 'Canciones que te gustan', plural(allTracks().filter(t => isFav(t.id)).length, 'canción', 'canciones'))}</div>`;
     })()}
-    ${topMoods.length ? `<h2>Por ambiente</h2><div class="mixes">${topMoods.map(([m, n]) =>
-      `<a class="mix" href="#/ambiente/${enc(m)}"><span class="badge" style="--hue:${MOOD_HUE(m)}">${icon('spark')}</span><span><b style="text-transform:capitalize">${esc(m)}</b><small>${plural(n, 'canción', 'canciones')}</small></span></a>`).join('')}</div>` : ''}
+    ${topMoods.length ? `<h2>Por ambiente</h2><div class="weaves">${topMoods.map(([m, n]) =>
+      `<a class="weave" href="#/ambiente/${enc(m)}" aria-label="${esc(m)}: ${plural(n, 'canción', 'canciones')}"><b>${esc(m)}</b><span>${n}</span></a>`).join('')}</div>` : ''}
     ${recent.length ? `<h2>Escuchado hace poco</h2>${rows(recent)}` : ''}
     ${newest.length ? `<h2>Álbumes recientes</h2><div class="strip">${newest.map(albumCard).join('')}</div>` : ''}`);
 }
