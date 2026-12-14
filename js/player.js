@@ -690,22 +690,37 @@ export function prepareSpatial() {
   return el;
 }
 
-// --- Última canción (solo en este dispositivo) ----------------------------------
+// --- Última canción y colas (solo en este dispositivo) ---------------------------
 // Se guarda la canción que suena y por dónde va, para que al volver a abrir Fiora aparezca en pausa en
-// ese punto. Nada más: ni la cola ni el historial. No se sube a la cuenta. Las de la biblioteca se
-// guardan por su id; una emisora o una canción de Explorar, con sus datos públicos (título, dirección…).
+// ese punto, y las dos colas tal como estaban: la lista en reproducción (con su continuación automática)
+// y la cola del usuario. Nada más: ni el historial ni lo que ya se escuchó antes de la ventana guardada.
+// No se sube a la cuenta. Las de la biblioteca se guardan por su id; una emisora o una canción de
+// Explorar, con sus datos públicos (título, dirección…).
 const LAST = 'last-play';
+const LASTQ = 'last-queue';
+// Al salir (cerrar la pestaña, recargar), una escritura en IndexedDB puede no llegar a completarse: se deja
+// también una copia síncrona en localStorage y al abrir se usa la más reciente de las dos.
+const LASTLS = 'fiora:last-play';
+const QBACK = 50, QMAX = 500;   // de la lista se guardan las 50 anteriores a la que suena y hasta 500 en total
 let lastSaved = 0;
 let restored = null;       // {id, pos} de la canción recuperada al abrir, hasta que empieza a sonar
+let queueReady = true;     // mientras se recupera, no se guarda la cola (aún no es la de verdad)
+/** Una pista, para guardarla: su id si es de la biblioteca; si no, sus datos públicos. */
+function ref(t) {
+  if (S.tracks.has(t.id)) return t.id;
+  const track = {};
+  for (const [k, v] of Object.entries(t)) if (['string', 'number', 'boolean'].includes(typeof v) && String(v).length < 2000) track[k] = v;
+  return track;
+}
+/** Al revés: la pista guardada, si aún se puede reproducir (una de la biblioteca que se borró, no). */
+const unref = r => (typeof r === 'string' ? S.tracks.get(r) || null : r?.id && (r.url || r.radio) ? r : null);
 function lastEntry(at = null) {
   const t = P.current;
   if (!t) return null;
   let pos = at ?? (t.radio || !Number.isFinite(audio.currentTime) ? 0 : Math.floor(audio.currentTime));
   if (restored?.id === t.id && audio.paused && pos < 1) pos = restored.pos;   // aún no ha cargado: se conserva el punto
-  if (S.tracks.has(t.id)) return { id: t.id, pos, at: Date.now() };
-  const track = {};
-  for (const [k, v] of Object.entries(t)) if (['string', 'number', 'boolean'].includes(typeof v) && String(v).length < 2000) track[k] = v;
-  return { id: t.id, pos, at: Date.now(), track };
+  const r = ref(t);
+  return typeof r === 'string' ? { id: t.id, pos, at: Date.now() } : { id: t.id, pos, at: Date.now(), track: r };
 }
 function saveLast(force = false, at = null) {
   if (!force && Date.now() - lastSaved < 5000) return;
@@ -713,14 +728,67 @@ function saveLast(force = false, at = null) {
   const e = lastEntry(at);
   if (e) db.put('kv', LAST, e).catch(() => {});
 }
-/** Al abrir la app: la última canción, en pausa y en el punto donde se quedó. */
+function queueEntry() {
+  const t = P.current;
+  if (!t) return null;
+  const from = Math.max(0, P.index - QBACK), win = P.queue.slice(from, from + QMAX);
+  return {
+    now: t.id, fromUser: P.fromUser, index: P.index - from, autoFrom: P.autoFrom >= 0 ? Math.max(0, P.autoFrom - from) : -1,
+    at: Date.now(), queue: win.map(ref), user: P.user.slice(0, QMAX).map(ref), ctx: P.ctx,
+    shuffle: P.shuffle, original: P.shuffle && original ? original.slice(0, QMAX * 2).map(ref) : null,
+  };
+}
+let queueT = 0;
+function saveQueue(now = false) {
+  clearTimeout(queueT);
+  if (!queueReady) return;
+  const run = () => { const e = queueEntry(); if (e) db.put('kv', LASTQ, e).catch(() => {}); };
+  if (now) run(); else queueT = setTimeout(run, 400);
+}
+/** Al salir: la canción, la posición y las colas, de golpe (IndexedDB y la copia síncrona). */
+function saveOnExit() {
+  saveLast(true); saveQueue(true);
+  const play = lastEntry();
+  if (!play) return;
+  try { localStorage.setItem(LASTLS, JSON.stringify({ play, queue: queueReady ? queueEntry() : null })); } catch { /* sin almacenamiento o lleno */ }
+}
+function readExitCopy() {
+  try { return JSON.parse(localStorage.getItem(LASTLS) || 'null'); } catch { return null; }
+}
+const newer = (a, b) => (!a ? b : !b ? a : (+b.at || 0) > (+a.at || 0) ? b : a);
+/** Rehace las colas guardadas alrededor de `t` (la canción recuperada). Lo que ya no existe se salta. */
+function restoreQueues(t, q) {
+  const fresh = () => { P.queue = [t]; P.index = 0; P.fromUser = false; P.autoFrom = -1; P.ctx = null; P.user = []; original = null; };
+  if (!q || q.now !== t.id || !Array.isArray(q.queue)) return fresh();
+  const queue = [], at = [];   // at[i]: posición nueva de la que estaba en la i
+  q.queue.forEach((r, i) => { at[i] = queue.length; const x = unref(r); if (x) queue.push(x); });
+  const index = q.index >= 0 && q.index < q.queue.length ? at[q.index] : -1;
+  if (!q.fromUser && queue[index]?.id !== t.id) return fresh();   // no cuadra: solo la canción
+  P.queue = queue; P.index = index; P.fromUser = !!q.fromUser;
+  P.autoFrom = q.autoFrom >= 0 && q.autoFrom < q.queue.length ? at[q.autoFrom] : -1;
+  if (P.autoFrom >= queue.length) P.autoFrom = -1;
+  P.user = (q.user || []).map(unref).filter(Boolean);
+  P.ctx = q.ctx && typeof q.ctx === 'object' ? q.ctx : null;
+  P.shuffle = !!q.shuffle;
+  original = P.shuffle && Array.isArray(q.original) ? q.original.map(unref).filter(Boolean) : null;
+  if (original) original = original.map(x => queue.find(y => y.id === x.id) || x);   // mismas pistas en las dos listas
+  if (P.fromUser && !queue.length) { P.queue = [t]; P.index = 0; P.fromUser = false; }
+  else if (P.fromUser && (P.index < 0 || P.index >= queue.length)) P.index = Math.max(0, Math.min(queue.length - 1, q.index));
+}
+/** Al abrir la app: la última canción, en pausa y en el punto donde se quedó, con sus colas. */
 export async function restoreLast() {
   if (P.current) return false;
-  const e = await db.get('kv', LAST).catch(() => null);
+  const copy = readExitCopy();
+  const e = newer(await db.get('kv', LAST).catch(() => null), copy?.play);
   if (!e?.id) return false;
   const t = S.tracks.get(e.id) || (e.track?.id === e.id && (e.track.url || e.track.radio) ? e.track : null);
   if (!t || P.current) return false;
-  P.queue = [t]; P.index = 0; P.now = t; P.fromUser = false; P.autoFrom = -1; P.ctx = null; original = null;
+  const q = newer(await db.get('kv', LASTQ).catch(() => null), copy?.queue);
+  if (P.current) return false;
+  queueReady = false;
+  P.now = t;
+  restoreQueues(t, q);
+  queueReady = true;
   emit('queue');
   const pos = t.radio ? 0 : Math.max(0, +e.pos || 0);
   restored = { id: t.id, pos };
@@ -730,12 +798,13 @@ export async function restoreLast() {
   emit('state');
   return true;
 }
-on('track', t => { if (restored && restored.id !== t?.id) restored = null; if (!restored) saveLast(true, 0); });
-on('personal-cleared', () => { db.del('kv', LAST).catch(() => {}); });   // otra cuenta en este dispositivo
-addEventListener('pagehide', () => saveLast(true));
+on('track', t => { if (restored && restored.id !== t?.id) restored = null; if (!restored) saveLast(true, 0); saveQueue(); });
+on('queue', () => saveQueue());
+on('personal-cleared', () => { clearTimeout(queueT); db.del('kv', LAST).catch(() => {}); db.del('kv', LASTQ).catch(() => {}); try { localStorage.removeItem(LASTLS); } catch { /* nada */ } });   // otra cuenta en este dispositivo
+addEventListener('pagehide', saveOnExit);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'hidden') { setVol(audio); return; }   // de vuelta: los fundidos de los ajustes vuelven a aplicarse
-  saveLast(true);
+  saveOnExit();
   setVol(audio);                         // sin fundido de entrada o salida en segundo plano: a su volumen ya
   // Una pausa o reanudación suave a medias se termina ya (en segundo plano el temporizador no es fiable).
   const f = fx.get(audio);
