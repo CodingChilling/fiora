@@ -24,6 +24,8 @@ Tu música, sin suscripciones. Una app web instalable (PWA) para escuchar tu pro
 - **Modo desarrollador** con un bucket de Oracle o S3 que permita escritura. Edita portada, título, artistas, álbum, géneros y ambiente. Puedes borrar canciones cuando el bucket también permite borrado. Los géneros y el ambiente se pueden etiquetar con IA.
 - **Explorar**: música con licencias abiertas de [Internet Archive](https://archive.org), [Openverse](https://openverse.org), [Wikimedia Commons](https://commons.wikimedia.org) y [Jamendo](https://www.jamendo.com), y emisoras de [Radio Browser](https://www.radio-browser.info), en tres vistas (Para ti · Música libre · Radios) con un buscador común, ambientes, géneros, ciudades con su hora local, Radio Roulette, Sorpréndeme, Fiora Atlas (globo y mapa), Universo musical, Radar de emisoras parecidas, Pasaporte musical, Viajes musicales, Degustación de radios, mezclador de descubrimiento, y emisoras favoritas y colecciones sincronizadas. Más abajo, [Explorar](#explorar).
 
+**Aspecto**: «Bastidor», bordado sobre lino color ciruela. La Mezcla diaria va en un bastidor bordado; las demás mezclas y los ambientes son retales con su icono bordado; las canciones y los álbumes muestran su portada y, si no tienen, la inicial del álbum bordada. La barra de progreso es un pespunte y, en «Reproduciendo», la portada va cosida al lino con esquineros de tela. Sigue el modo claro u oscuro del sistema.
+
 No hay servidor propio ni seguimiento: es HTML, CSS y JavaScript sin paso de compilación.
 
 ## Publicarla con GitHub Pages
@@ -439,6 +441,7 @@ Y abre `http://localhost:8000`.
 | Archivo | Qué hace |
 | --- | --- |
 | `index.html`, `css/styles.css` | Página y estilos |
+| `css/bastidor.css`, `fonts/`, `img/bastidor.svg` | Tema «Bastidor · Ciruela»: bordado sobre lino color ciruela (con su versión clara), letras Fraunces y Figtree servidas desde la propia app (licencia OFL, en `fonts/`) y el bastidor bordado de la Mezcla diaria |
 | `js/app.js` | Pantallas, menús y navegación |
 | `js/player.js` | Reproductor, cola y controles del sistema; elige entre la ruta normal y la espacial |
 | `js/spatial.js` | Audio espacial (8D): grafo de Web Audio, modos, comprobación de compatibilidad |

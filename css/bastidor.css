@@ -1,0 +1,251 @@
+/* ==========================================================================
+   Tema «Bastidor · Ciruela»
+   Bordado sobre lino color ciruela. Esta hoja va después de styles.css: cambia
+   los colores y la letra, y da aire de costura a lo que ya existe (mezclas como
+   retales, la barra de progreso como un pespunte, la portada cosida al lino).
+   No añade funciones: solo viste las que hay.
+   Letras: Fraunces (títulos) y Figtree (texto), servidas desde /fonts (OFL).
+   ========================================================================== */
+
+@font-face {
+  font-family: "Fraunces";
+  src: url(../fonts/fraunces-soft.woff2) format("woff2-variations"), url(../fonts/fraunces-soft.woff2) format("woff2");
+  font-weight: 100 900; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "Figtree";
+  src: url(../fonts/figtree.woff2) format("woff2-variations"), url(../fonts/figtree.woff2) format("woff2");
+  font-weight: 300 900; font-style: normal; font-display: swap;
+}
+
+:root {
+  --bg: #1a1320;
+  --surface: #241a2c;
+  --surface-2: #2f2339;
+  --line: #3e3049;
+  --text: #f3ebf1;
+  --muted: #baabbd;
+  --accent: #f0a3b5;
+  --accent-2: #e894aa;
+  --accent-ink: #2a1a2e;
+  --danger: #ff8a8a;
+  --chart: #e894aa;
+  /* hilos y telas */
+  --butter: #f0cf7a;
+  --sage: #a9cfa9;
+  --lav: #cbb6f2;
+  --fabric: #2a1f33;
+  --thread-l: 76%;            /* luminosidad de los hilos de las portadas bordadas */
+  --weave-hi: rgb(255 255 255 / .022);
+  --weave-lo: rgb(0 0 0 / .16);
+  --button: radial-gradient(circle at 38% 30%, #ffffff, #f3ebf1 45%, #d6c4cf);
+  --button-ring: #d6c4cf;
+  --button-ink: #2a1a2e;
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-text: "Figtree", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f6f0f3;
+    --surface: #fffcfd;
+    --surface-2: #eee3ea;
+    --line: #ddcfd8;
+    --text: #2a1a2e;
+    --muted: #6c5a70;
+    --accent: #a8466a;
+    --accent-2: #b9567a;
+    --accent-ink: #ffffff;
+    --danger: #c62828;
+    --chart: #a8466a;
+    --butter: #8e6a1a;
+    --sage: #3f6e48;
+    --lav: #6a54a6;
+    --fabric: #efe5ec;
+    --thread-l: 40%;
+    --weave-hi: rgb(255 255 255 / .5);
+    --weave-lo: rgb(60 20 50 / .04);
+    --button: radial-gradient(circle at 38% 30%, #c4688a, #a8466a 55%, #86324f);
+    --button-ring: #e5b8c9;
+    --button-ink: #ffffff;
+  }
+}
+
+/* ---------- Lino de fondo y letra ---------- */
+body, #now {
+  background-color: var(--bg);
+  background-image: repeating-linear-gradient(0deg, var(--weave-hi) 0 1px, transparent 1px 3px),
+                    repeating-linear-gradient(90deg, var(--weave-lo) 0 1px, transparent 1px 3px);
+}
+body { font-family: var(--font-text); }
+h1, h2, h3, .hero h1, #now .meta b, .sheet-head b, .dlg h3 { font-family: var(--font-display); font-variation-settings: "SOFT" 100; }
+h1 { font-weight: 620; letter-spacing: -0.01em; }
+h2 { font-weight: 600; letter-spacing: -0.005em; font-size: 21px; }
+.mix b, .card b, .row-text b { font-weight: 620; }
+
+/* ---------- Navegación ---------- */
+#nav { background: var(--surface); border-color: var(--line); }
+#nav-links a { position: relative; font-weight: 600; }
+#nav-links a.on { color: var(--text); }
+#nav-links a.on .ic { color: var(--accent); }
+@media (max-width: 899px) {
+  /* la pestaña activa lleva un pespunte debajo */
+  #nav-links a.on::after {
+    content: ""; position: absolute; bottom: 5px; left: 50%; width: 28px; height: 2px; translate: -50% 0;
+    background: repeating-linear-gradient(90deg, var(--accent) 0 4px, transparent 4px 6.5px);
+  }
+}
+@media (min-width: 900px) {
+  #nav .brand { font-family: var(--font-display); font-weight: 650; letter-spacing: -0.01em; }
+  #nav-links a.on { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+}
+
+/* ---------- Botones ---------- */
+.btn.primary, #now .ctl .big, #mini .play.js-play {
+  background: var(--button); color: var(--button-ink);
+  box-shadow: 0 6px 14px -6px rgb(0 0 0 / .65), inset 0 0 0 3px rgb(255 255 255 / .28), inset 0 0 0 4.5px var(--button-ring);
+}
+#mini .play.js-play { color: var(--button-ink) !important; }
+@media (max-width: 899px) { #mini .play.js-play { width: 44px; height: 44px; } }
+.btn.primary:hover, #now .ctl .big:hover, #mini .play.js-play:hover { filter: brightness(1.04); background: var(--button); color: var(--button-ink); }
+.btn { font-weight: 650; }
+.icon-btn.on { color: var(--accent); }
+.fav.on .ic { fill: var(--accent); stroke: var(--accent); }
+
+/* ---------- Portadas ---------- */
+.cover { border-radius: 6px; box-shadow: 0 0 0 1px rgb(255 255 255 / .05); }
+/* Sin imagen, Fiora pone la inicial del álbum: aquí va bordada en satén sobre lino, con el hilo del color de siempre. */
+.cover:not(.has) {
+  background-color: var(--fabric);
+  background-image: repeating-linear-gradient(0deg, var(--weave-hi) 0 1px, transparent 1px 3px),
+                    repeating-linear-gradient(90deg, var(--weave-lo) 0 1px, transparent 1px 3px),
+                    radial-gradient(circle at 50% 45%, hsl(var(--hue) 40% 50% / .14), transparent 70%);
+  background-size: auto, auto, cover;
+}
+.cover:not(.has) i {
+  opacity: 1; font-family: var(--font-display); font-weight: 700; font-size: 1.3em; line-height: 1;
+  color: hsl(var(--hue) 55% var(--thread-l));
+  background: repeating-linear-gradient(58deg, hsl(var(--hue) 62% calc(var(--thread-l) + 6%)) 0 1px, hsl(var(--hue) 48% calc(var(--thread-l) - 8%)) 1px 2px);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  filter: drop-shadow(.5px 1px .6px rgb(0 0 0 / .55));
+}
+/* las portadas con icono (mezclas, ambientes, géneros) llevan el icono bordado */
+.cover:not(.has) i .ic, .mix .badge .ic {
+  width: 1em; height: 1em; stroke-dasharray: 2.1 1.15; stroke-width: 2;
+  filter: drop-shadow(.5px 1px .5px rgb(0 0 0 / .55));
+}
+.cover:not(.has) i .ic { stroke: hsl(var(--hue) 55% var(--thread-l)); -webkit-text-fill-color: initial; }
+
+/* ---------- Mezclas: retales con el icono bordado ---------- */
+.mix { background: var(--surface); gap: 16px; }
+.mix:hover { background: var(--surface-2); }
+.mix .badge {
+  --cloth: hsl(var(--hue) 34% 38%);
+  position: relative; width: 54px; height: 54px; border-radius: 0; color: #fbf4f8;
+  background-color: var(--cloth);
+  clip-path: polygon(0 4%, 6% 0, 12% 4%, 18% 0, 24% 4%, 30% 0, 36% 4%, 42% 0, 48% 4%, 54% 0, 60% 4%, 66% 0, 72% 4%, 78% 0, 84% 4%, 90% 0, 96% 4%, 100% 0,
+    96% 10%, 100% 16%, 96% 22%, 100% 28%, 96% 34%, 100% 40%, 96% 46%, 100% 52%, 96% 58%, 100% 64%, 96% 70%, 100% 76%, 96% 82%, 100% 88%, 96% 94%, 100% 100%,
+    94% 96%, 88% 100%, 82% 96%, 76% 100%, 70% 96%, 64% 100%, 58% 96%, 52% 100%, 46% 96%, 40% 100%, 34% 96%, 28% 100%, 22% 96%, 16% 100%, 10% 96%, 4% 100%, 0 96%,
+    4% 90%, 0 84%, 4% 78%, 0 72%, 4% 66%, 0 60%, 4% 54%, 0 48%, 4% 42%, 0 36%, 4% 30%, 0 24%, 4% 18%, 0 12%, 4% 6%);
+  rotate: -2deg; filter: drop-shadow(0 3px 3px rgb(0 0 0 / .45));
+}
+.mix:nth-child(even) .badge { rotate: 1.5deg; }
+.mix .badge::before { content: ""; position: absolute; inset: 5px; border: 1.3px dashed rgb(255 255 255 / .42); pointer-events: none; }
+.mix .badge .ic { position: relative; width: 26px; height: 26px; }
+/* cinco telas que se van turnando: vichy, rayas, lunares, ramitas y terciopelo */
+.mix:nth-child(5n+1) .badge { background-image: linear-gradient(90deg, rgb(255 255 255 / .2) 50%, transparent 50%), linear-gradient(rgb(255 255 255 / .2) 50%, transparent 50%); background-size: 10px 10px; }
+.mix:nth-child(5n+2) .badge { background-image: repeating-linear-gradient(90deg, rgb(255 255 255 / .22) 0 3px, transparent 3px 9px), repeating-linear-gradient(90deg, rgb(0 0 0 / .18) 0 1px, transparent 1px 9px); }
+.mix:nth-child(5n+3) .badge { background-image: radial-gradient(circle, rgb(255 255 255 / .5) 1.4px, transparent 1.9px), radial-gradient(circle, rgb(255 255 255 / .5) 1.4px, transparent 1.9px); background-size: 10px 10px; background-position: 0 0, 5px 5px; }
+.mix:nth-child(5n+4) .badge { background-image: radial-gradient(ellipse 1.8px 3px at 50% 40%, rgb(255 255 255 / .38) 98%, transparent), radial-gradient(circle, rgb(255 255 255 / .28) 1px, transparent 1.4px); background-size: 12px 12px; background-position: 0 0, 6px 8px; }
+.mix:nth-child(5n) .badge { background-image: radial-gradient(circle at 30% 25%, rgb(255 255 255 / .18), transparent 62%); }
+
+/* La Mezcla diaria, la primera de Inicio, va en su bastidor */
+.mix.feature { grid-column: 1 / -1; background: none; padding: 0; min-height: 0; gap: 6px; align-items: center; }
+.mix.feature:hover { background: none; }
+.mix.feature .hoop { width: clamp(176px, 50vw, 236px); aspect-ratio: 1; flex: none; margin: -2px 0 -4px -30px; filter: drop-shadow(0 14px 16px rgb(0 0 0 / .45)); }
+.mix.feature .kind { display: block; font-size: 12px; font-weight: 700; letter-spacing: .04em; color: var(--accent); margin-bottom: 4px; }
+.mix.feature b { font-family: var(--font-display); font-variation-settings: "SOFT" 100; font-size: clamp(24px, 6.4vw, 32px); font-weight: 620; line-height: 1.02; letter-spacing: -0.01em; }
+.mix.feature small { display: block; margin-top: 6px; font-size: 13px; line-height: 1.35; }
+@media (min-width: 900px) { .mix.feature .hoop { margin-left: -8px; } }
+.hero .hoop { width: min(230px, 50vw); aspect-ratio: 1; flex: none; filter: drop-shadow(0 16px 18px rgb(0 0 0 / .45)); }
+
+/* ---------- Tarjetas y filas ---------- */
+.card { background: var(--surface); }
+.card:hover { background: var(--surface-2); }
+.card .cover { border-radius: 6px; box-shadow: 0 8px 16px -10px rgb(0 0 0 / .8), 0 0 0 1px rgb(255 255 255 / .05); }
+.row-main .cover { box-shadow: 0 5px 10px -6px rgb(0 0 0 / .8), 0 0 0 1px rgb(255 255 255 / .05); }
+.row:hover, .row-main:hover { background: var(--surface); }
+.hero .cover { border-radius: 8px; }
+.hero .kind { color: var(--accent); }
+
+/* ---------- Barras de posición y volumen: un pespunte ---------- */
+input[type=range]::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 0;
+  background: repeating-linear-gradient(90deg, var(--accent) 0 7px, transparent 7px 10.5px) 0 50% / var(--p) 3px no-repeat,
+              linear-gradient(var(--line), var(--line)) 0 50% / 100% 2px no-repeat;
+}
+input[type=range]::-moz-range-track {
+  height: 4px; border-radius: 0;
+  background: repeating-linear-gradient(90deg, var(--accent) 0 7px, transparent 7px 10.5px) 0 50% / var(--p) 3px no-repeat,
+              linear-gradient(var(--line), var(--line)) 0 50% / 100% 2px no-repeat;
+}
+/* el tirador es un botón de costura */
+input[type=range]::-webkit-slider-thumb { width: 15px; height: 15px; margin-top: -5.5px; background: radial-gradient(circle, var(--bg) 0 1.3px, transparent 1.6px), var(--text); box-shadow: 0 1px 3px rgb(0 0 0 / .5); }
+input[type=range]::-moz-range-thumb { width: 15px; height: 15px; background: radial-gradient(circle, var(--bg) 0 1.3px, transparent 1.6px), var(--text); box-shadow: 0 1px 3px rgb(0 0 0 / .5); }
+input[type=range]:disabled { opacity: .45; }
+
+/* ---------- Mini reproductor ---------- */
+#mini {
+  background-color: var(--surface);
+  background-image: repeating-linear-gradient(0deg, var(--weave-hi) 0 1px, transparent 1px 3px), repeating-linear-gradient(90deg, var(--weave-lo) 0 1px, transparent 1px 3px);
+  border-top: 1px solid var(--line);
+}
+#mini .line { top: -1px; height: 3px; }
+#mini .line i { background: repeating-linear-gradient(90deg, var(--accent) 0 6px, transparent 6px 9px); }
+#mini .cover { width: 44px; }
+
+/* ---------- Reproduciendo ---------- */
+#now .top .seg { background: none; padding: 0; gap: 2px; }
+#now .top .seg button { position: relative; background: none; padding: 10px 10px 12px; border-radius: 8px; min-height: 44px; }
+#now .top .seg button.on { background: none; color: var(--text); }
+#now .top .seg button.on::after {
+  content: ""; position: absolute; left: 50%; bottom: 4px; width: calc(100% - 16px); max-width: 44px; height: 2px; translate: -50% 0;
+  background: repeating-linear-gradient(90deg, var(--accent) 0 4px, transparent 4px 6.5px);
+}
+/* la portada, cosida a un trozo de lino con esquineros de tela */
+#now .stage { padding: 26px 0; container-type: size; }
+#now .stage .cover {
+  border-radius: 3px; rotate: -1deg; height: auto; max-height: none; max-width: none; width: min(100cqw - 44px, 100cqh - 44px, 400px);
+  box-shadow: 0 0 0 13px var(--surface-2), 0 0 0 14px var(--line), 0 28px 44px -14px rgb(0 0 0 / .8);
+  outline: 1.6px dashed var(--accent); outline-offset: 6px;
+}
+#now .stage .cover::before, #now .stage .cover::after {
+  content: ""; position: absolute; width: 15%; aspect-ratio: 1; z-index: 1;
+  background-color: var(--accent);
+  background-image: linear-gradient(90deg, rgb(255 255 255 / .25) 50%, transparent 50%), linear-gradient(rgb(255 255 255 / .25) 50%, transparent 50%);
+  background-size: 8px 8px;
+  filter: drop-shadow(1px 1px 2px rgb(0 0 0 / .4));
+}
+#now .stage .cover::before { left: 0; top: 0; clip-path: polygon(0 0, 100% 0, 0 100%); }
+#now .stage .cover::after { right: 0; bottom: 0; clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+#now .meta b { font-size: clamp(24px, 6.6vw, 30px); font-weight: 620; letter-spacing: -0.01em; line-height: 1.1; }
+#now .meta span { font-size: 15px; }
+/* géneros y ambientes como etiquetas tejidas */
+#now .meta .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; opacity: 1; overflow: visible; white-space: normal; }
+#now .meta .tags span {
+  display: inline-block; padding: 4px 11px; font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--accent-ink); background: var(--text);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 5px) 50%, 100% 100%, 0 100%, 5px 50%);
+}
+@media (prefers-color-scheme: light) { #now .meta .tags span { color: #ffffff; } }
+#now .meta .tags span.m { background: var(--accent); }
+#now .meta .tags span.m + span.m { background: var(--lav); }
+#now .meta .tags span.m + span.m + span.m { background: var(--sage); }
+#now .ctl .big { width: 74px; height: 74px; }
+#now .ctl .js-shuffle.on { color: var(--butter); }
+
+/* ---------- Hojas, avisos y paneles ---------- */
+dialog#sheet { background: var(--surface); }
+.panel { background: var(--surface); }
+.toast { font-family: var(--font-text); }
+.lyrics { font-family: var(--font-display); font-variation-settings: "SOFT" 100; font-weight: 560; }
+.lyrics.plain { font-family: var(--font-text); }
