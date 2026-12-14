@@ -199,7 +199,7 @@ export function initStats(c) {
     if (period.length === 7) {
       const entry = habits.H.log[period], off = period === dayKey().slice(0, 7) && CD.official().official;
       const cur = (entry && C.animal(entry.a)) || (off && C.animal(off.a));
-      if (cur) creature = { name: cur.name, sub: cur.sub, color: cur.look.colors[0] };
+      if (cur) { const pr = habits.prefs(); creature = { id: cur.id, name: cur.name, sub: cur.sub, color: cur.look.colors[0], look: cur.look, anim: pr.anim !== false, habitat: pr.habitat !== false }; }
     }
     return {
       topTrack: tracks[0] ? { title: tracks[0].title, artist: tracks[0].artist || '', plays: S.stats[tracks[0].id].plays } : null,

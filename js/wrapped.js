@@ -80,7 +80,7 @@ function loadCss() {
 // ---------------------------------------------------------- diapositivas
 /**
  * Construye las diapositivas de un periodo. `extra` trae lo que no es del periodo:
- * { topTrack: {title, artist, plays}, topArtist: {name, plays}, creature: {name, sub, color} }.
+ * { topTrack: {title, artist, plays}, topArtist: {name, plays}, creature: {id, name, sub, color, look, anim, habitat} }.
  */
 export function buildSlides(r, extra = {}, esc = s => s) {
   const P = r.period, name = shortName(P), full = periodName(P), prevName = periodName(r.prev.period);
@@ -205,9 +205,9 @@ export function buildSlides(r, extra = {}, esc = s => s) {
   // 12. criatura
   if (extra.creature) {
     add('creature', `${k(0, 'Tu criatura sonora')}
-      <div class="wr-orb" style="--i:1;--oc:${esc(extra.creature.color || '#fff')}" aria-hidden="true"></div>
+      <div class="wr-pet" data-pet style="--i:1;--oc:${esc(extra.creature.color || '#fff')}" role="img" aria-label="${esc(extra.creature.name)}"></div>
       ${kbig(2, extra.creature.name, 'wr-word')}${t(3, esc(extra.creature.sub || ''))}`,
-    `Tu criatura: ${extra.creature.name}`, extra.creature.name);
+    `Tu criatura: ${extra.creature.name}`, extra.creature.name, 7600);
   }
 
   // 13. perfil
@@ -389,11 +389,70 @@ export async function openWrapped(ctx) {
   dlg.className = 'wr recap';
   document.body.append(dlg);
   let r, extra, slides, cur = 0, paused = reduce, timer = 0, raf = 0, startAt = 0, left = DUR, down = null, burstT = 0, closed = false;
+
+  // ------------------------------------------------ la criatura de verdad
+  // La misma escena 3D de partículas del Perfil: en la diapositiva, una nube que se transforma en tu criatura.
+  // Sin WebGL, su silueta dibujada con puntos (como en el Perfil).
+  let pet = null, petT = 0;
+  // mismos colores de género que la criatura del Perfil (profile-ui.js)
+  const hue = g => { let h = 0; for (const ch of String(g)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
+  /** Las capas de datos del Perfil (géneros, destellos por canciones nuevas, anillo biblioteca/radio), con los datos de este periodo. */
+  const petLayers = () => {
+    const gs = r.genres.slice(0, 4), gt = gs.reduce((n, g) => n + g.n, 0), tot = r.min, lib = Math.max(0, tot - r.radioMin);
+    return {
+      genres: gt ? gs.map(g => ({ name: g.name, color: `hsl(${hue(g.name)}, 85%, 68%)`, share: g.n / gt })) : [],
+      variety: null, discoveries: r.newTracks || 0,
+      sources: tot >= 10 ? [{ color: '#ffffff', share: lib / tot }, { color: '#5ac8ff', share: r.radioMin / tot }].filter(x => x.share > 0.02) : [],
+    };
+  };
+  function dropPet() { clearTimeout(petT); if (pet) { pet.ctl.dispose(); pet.cv.remove(); pet = null; } }
+  async function staticPet(slot, c) {
+    const { sample, viewOf } = await import('./creature-shapes.js');
+    if (closed || !slot.isConnected || slot.querySelector('canvas')) return;
+    const cv = document.createElement('canvas'), w = (cv.width = 640), h = (cv.height = 640), g = cv.getContext('2d');
+    cv.className = 'wr-pet-cv'; cv.setAttribute('aria-hidden', 'true');
+    const pts = sample(c.id, 2600), [yaw, pitch] = viewOf(c.id), cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    for (let i = 0; i < pts.length; i += 3) {
+      const x = pts[i] * cy + pts[i + 2] * sy, z = -pts[i] * sy + pts[i + 2] * cy, y = pts[i + 1] * cp - z * sp;
+      g.fillStyle = c.look?.colors?.[y > 0 ? 0 : 1] || '#b9a8ff'; g.globalAlpha = 0.6;
+      g.beginPath(); g.arc(w / 2 + x * w * 0.4, h / 2 - y * h * 0.4, 1.7, 0, 6.3); g.fill();
+    }
+    slot.dataset.mode = 'static'; slot.prepend(cv);
+    if (!reduce && slides[cur]?.id === 'creature') burst(slot, 30);
+  }
+  async function showPet(sec) {
+    const c = extra.creature, slot = sec.querySelector('[data-pet]'), at = r.period;
+    if (!c || !slot) return;
+    if (!pet) {
+      try {
+        const m = await import('./creature3d.js');
+        if (closed || r.period !== at || !slot.isConnected) return;
+        if (!m.supported()) throw new Error('sin WebGL');
+        const cv = document.createElement('canvas'); cv.className = 'wr-pet-cv'; cv.setAttribute('aria-hidden', 'true');
+        slot.prepend(cv); slot.dataset.mode = '3d';
+        pet = { cv, ctl: m.create(cv, { kind: 'card', anim: c.anim, habitat: c.habitat }), first: true };
+        pet.ctl.setData(petLayers());
+      } catch (e) {
+        if (e.message !== 'sin WebGL') console.warn('Criatura en el resumen', e);
+        return staticPet(slot, c);
+      }
+    }
+    clearTimeout(petT);
+    if (!c.anim || reduce) { if (pet.first) await pet.ctl.setAnimal(c.id, c.look); pet.first = false; return; }
+    if (pet.ctl.morphing) return;
+    // primero una nube sin forma; al poco, la metamorfosis hasta tu criatura, y un estallido al aparecer
+    await pet.ctl.setAnimal('', null, { formless: true }); pet.first = false;
+    petT = setTimeout(async () => {
+      if (!pet || closed || slides[cur]?.id !== 'creature') return;
+      await pet.ctl.setAnimal(c.id, c.look, { morph: true });
+      if (pet && slides[cur]?.id === 'creature') burst(slot, 44, true);
+    }, 700);
+  }
   const $ = s => dlg.querySelector(s), $$ = s => [...dlg.querySelectorAll(s)];
   const esc = ctx.esc;
 
   function render(period) {
-    r = ctx.recap(period); extra = ctx.extra(period); slides = buildSlides(r, extra, esc);
+    dropPet(); r = ctx.recap(period); extra = ctx.extra(period); slides = buildSlides(r, extra, esc);
     const T = r.year ? GALA : themeFor(period), ti = r.year ? 12 : THEMES.indexOf(T);
     dlg.dataset.theme = T.id; dlg.dataset.month = period; dlg.setAttribute('aria-label', `Resumen de ${periodName(period)}`);
     const years = ctx.periods.filter(p => p.length === 4), months = ctx.periods.filter(p => p.length === 7);
@@ -466,6 +525,7 @@ export async function openWrapped(ctx) {
     else if (id === 'final') burstT = setTimeout(() => burst(secs[i].querySelector('.wr-card-big'), 60, true), 350);
     else if (id === 'record') burstT = setTimeout(() => burst(secs[i].querySelector('.wr-stamp') || secs[i].querySelector('.wr-big'), 24), 1500);
     else if (id === 'intro') burstT = setTimeout(() => burst(secs[i].querySelector('.wr-title'), 30), 900);
+    if (id === 'creature') showPet(secs[i]);
     if (cur === slides.length - 1) dlg.classList.add('end'); else dlg.classList.remove('end');
   }
   /** Reduce los textos grandes hasta que ninguna palabra se salga (cada letra del sistema mide distinto). */
@@ -517,13 +577,13 @@ export async function openWrapped(ctx) {
 
   function close() {
     if (closed) return; closed = true;
-    clearTimeout(timer); clearTimeout(burstT); cancelAnimationFrame(raf);
+    clearTimeout(timer); clearTimeout(burstT); cancelAnimationFrame(raf); dropPet();
     removeEventListener('popstate', onPop); document.removeEventListener('keydown', onKey);
     if (dlg.open) dlg.close();
     dlg.remove();
     if (history.state?.wrapped) history.back();
   }
-  const onPop = () => { if (!closed) { closed = true; clearTimeout(timer); cancelAnimationFrame(raf); removeEventListener('popstate', onPop); document.removeEventListener('keydown', onKey); if (dlg.open) dlg.close(); dlg.remove(); } };
+  const onPop = () => { if (!closed) { closed = true; clearTimeout(timer); cancelAnimationFrame(raf); dropPet(); removeEventListener('popstate', onPop); document.removeEventListener('keydown', onKey); if (dlg.open) dlg.close(); dlg.remove(); } };
 
   dlg.addEventListener('cancel', e => { e.preventDefault(); close(); });
   dlg.addEventListener('click', async e => {

@@ -153,6 +153,16 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
   check(bad.length === 0, `En los ${periods.length} periodos, todo cabe sin cortarse${bad.length ? `: ${bad.slice(0, 6).join(', ')}` : ''}`);
   const fr = await A.$eval('.wr-frame', e => { const r = e.getBoundingClientRect(); return [r.width, r.height, r.left]; });
   check(Math.abs(fr[0] - fr[1] * 9 / 16) < 2 && Math.abs(fr[2] - (1280 - fr[0]) / 2) < 2, 'En pantallas anchas se muestra como una story vertical centrada');
+  // la criatura de verdad: la escena 3D del Perfil, que se forma a partir de una nube
+  await A.selectOption('[data-recap-month]', months[0]); await A.waitForSelector(`dialog.wr[data-month="${months[0]}"]`); await A.focus('[data-wr-next]');
+  if (await goTo('creature')) {
+    await A.waitForTimeout(5200);
+    const pet = await A.evaluate(() => { const s = document.querySelector('.wr-slide.on [data-pet]'), c = s?.querySelector('canvas'); return { mode: s?.dataset.mode, label: s?.getAttribute('aria-label'), w: c?.width || 0, name: document.querySelector('.wr-slide.on .wr-word .wr-sr')?.textContent, burst: document.querySelectorAll('.wr-fx .wr-pop').length, hidden: [...document.querySelectorAll('.wr-slide.on .ch')].filter(x => getComputedStyle(x).opacity === '0').length }; });
+    check(pet.mode === '3d' && pet.w > 100 && pet.label === pet.name && pet.burst > 0, `La diapositiva de la criatura muestra la criatura 3D de verdad (${pet.name}), que se forma y estalla al aparecer`);
+    check(pet.hidden === 0, 'Ninguna letra se queda invisible al terminar de entrar');
+    await A.selectOption('[data-recap-month]', months[1]); await A.waitForSelector(`dialog.wr[data-month="${months[1]}"]`);
+    check(!(await A.$('.wr-pet-cv')), 'Al cambiar de periodo se libera la escena 3D');
+  } else check(false, 'El mes actual tiene diapositiva de criatura');
   // el año
   await A.selectOption('[data-recap-month]', years[0]); await A.waitForSelector(`dialog.wr[data-month="${years[0]}"]`);
   const yr = await recOf(years[0]);

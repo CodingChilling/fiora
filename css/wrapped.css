@@ -138,10 +138,13 @@
   box-shadow: 0 18px 50px rgb(0 0 0 / .45); }
 .wr-disc i { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 20deg, transparent 0 8%, rgb(255 255 255 / .18) 12%, transparent 18% 55%, rgb(255 255 255 / .12) 60%, transparent 66%); }
 .wr-slide:is(.on, .out) .wr-disc { animation: wr-up .8s both, wr-spin 5s linear infinite; animation-delay: 230ms, 0s; }
-.wr-orb { width: 40cqw; aspect-ratio: 1; border-radius: 50%; margin: 1cqh 0;
-  background: radial-gradient(circle at 35% 30%, #fff 0 6%, var(--oc) 32%, color-mix(in srgb, var(--oc) 40%, #000) 100%);
-  box-shadow: 0 0 60px color-mix(in srgb, var(--oc) 70%, transparent); }
-.wr-slide:is(.on, .out) .wr-orb { animation: wr-pop .8s cubic-bezier(.3, 1.6, .5, 1) both, wr-breathe 3s ease-in-out 1s infinite alternate; animation-delay: 230ms, 1.1s; }
+/* la criatura de verdad: una ventana oscura (para que sus partículas luminosas se vean en cualquier estilo) */
+.wr-pet { position: relative; width: min(64cqw, 40cqh); aspect-ratio: 1; border-radius: 50%; margin: .5cqh 0 1cqh; overflow: hidden; isolation: isolate;
+  background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--oc) 34%, #0b0820) 0%, #07051a 62%, #020108 100%);
+  box-shadow: 0 0 0 .5cqw color-mix(in srgb, var(--oc) 55%, transparent), 0 0 70px color-mix(in srgb, var(--oc) 60%, transparent), inset 0 0 50px rgb(0 0 0 / .6); }
+.wr-pet-cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.wr-slide:is(.on, .out) .wr-pet { animation: wr-pop .8s cubic-bezier(.3, 1.6, .5, 1) both, wr-glow 3.2s ease-in-out 1s infinite alternate; animation-delay: 230ms, 1.1s; }
+@keyframes wr-glow { to { box-shadow: 0 0 0 .5cqw color-mix(in srgb, var(--oc) 80%, transparent), 0 0 110px color-mix(in srgb, var(--oc) 85%, transparent), inset 0 0 50px rgb(0 0 0 / .6); } }
 .wr-burst { width: 52cqw; aspect-ratio: 1; margin: 0 0 -30cqw -4cqw; background: var(--wburst, var(--wa)); opacity: .9;
   clip-path: polygon(50% 0%, 57% 14.7%, 69.1% 3.8%, 70% 20.1%, 85.4% 14.6%, 79.9% 30%, 96.2% 30.9%, 85.3% 43%, 100% 50%, 85.3% 57%, 96.2% 69.1%, 79.9% 70%, 85.4% 85.4%, 70% 79.9%, 69.1% 96.2%, 57% 85.3%, 50% 100%, 43% 85.3%, 30.9% 96.2%, 30% 79.9%, 14.6% 85.4%, 20.1% 70%, 3.8% 69.1%, 14.7% 57%, 0% 50%, 14.7% 43%, 3.8% 30.9%, 20.1% 30%, 14.6% 14.6%, 30% 20.1%, 30.9% 3.8%, 43% 14.7%); }
 .wr-slide:is(.on, .out) .wr-burst { animation: wr-pop .7s cubic-bezier(.3, 1.6, .5, 1) both, wr-spin 9s linear infinite; animation-delay: 230ms, 0s; }
@@ -294,7 +297,7 @@
   background-size: 200px 160px; }
 
 /* 7. Terminal -------------------------------------------------------------- */
-.wr[data-theme="terminal"] { --wb1: #010802; --wb2: #04160a; --wf: #8dffa6; --wa: #e2ffe8; --wb: #8dffa6; --wc: #5fd47a; --wdisp: var(--mono); --wbody: var(--mono); --wtw: 700; --wls: -.04em; --wrad: 0; --wbar: 0; --wdot: 0; --wbtnr: 0; --wenter: wr-type; --wdur: .9s; --wease: steps(18, end); --wfw: .78; --wburst: #1c4d29; }
+.wr[data-theme="terminal"] { --wb1: #010802; --wb2: #04160a; --wf: #8dffa6; --wa: #e2ffe8; --wb: #8dffa6; --wc: #5fd47a; --wdisp: var(--mono); --wbody: var(--mono); --wtw: 700; --wls: -.04em; --wrad: 0; --wbar: 0; --wdot: 0; --wbtnr: 0; --wenter: wr-type; --wdur: .9s; --wease: steps(18, start); --wfw: .78; --wburst: #1c4d29; }
 .wr[data-theme="terminal"] .wr-frame { text-shadow: 0 0 8px rgb(141 255 166 / .55); }
 .wr[data-theme="terminal"] .wr-frame::after { content: ""; position: absolute; inset: 0; z-index: 4; pointer-events: none; background: repeating-linear-gradient(transparent 0 2px, rgb(0 0 0 / .32) 2px 4px); }
 .wr[data-theme="terminal"] .wr-k::before { content: "> "; }
@@ -444,7 +447,7 @@
 .wr[data-theme="aurora"] { --wchar: wr-blur; --wche: ease-out; --wchd: 1.2s; --wchs: 60ms; }
 .wr[data-theme="editorial"] { --wchar: wr-ch-fade; --wche: ease-out; --wchd: 1s; --wchs: 35ms; }
 .wr[data-theme="sunset"] { --wchar: wr-ch-rise; }
-.wr[data-theme="terminal"] { --wchar: wr-ch-type; --wche: steps(1, end); --wchd: .06s; --wchs: 70ms; }
+.wr[data-theme="terminal"] { --wchar: wr-ch-type; --wche: steps(1, start); --wchd: .06s; --wchs: 70ms; }
 .wr[data-theme="memphis"] { --wchar: wr-ch-bounce; --wche: ease-out; --wchd: .8s; --wchs: 55ms; }
 .wr[data-theme="vinyl"] { --wchar: wr-ch-slide; }
 .wr[data-theme="glass"] { --wchar: wr-ch-zoom; --wche: cubic-bezier(.2, 1.4, .4, 1); }
