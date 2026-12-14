@@ -249,3 +249,64 @@ dialog#sheet { background: var(--surface); }
 .toast { font-family: var(--font-text); }
 .lyrics { font-family: var(--font-display); font-variation-settings: "SOFT" 100; font-weight: 560; }
 .lyrics.plain { font-family: var(--font-text); }
+
+/* ---------- Inicio: las mezclas como retales prendidos con alfileres ---------- */
+.patches { display: flex; gap: 14px; margin: 14px -16px 4px 0; padding: 8px 16px 6px 0; overflow-x: auto; scrollbar-width: none; }
+.patches::-webkit-scrollbar { display: none; }
+.patch-card { flex: none; width: 86px; display: flex; flex-direction: column; gap: 9px; border-radius: 6px; }
+.patch-card .pw { position: relative; display: block; width: 86px; height: 86px; filter: drop-shadow(0 5px 4px rgb(0 0 0 / .5)); }
+/* el alfiler: cabeza de color con brillo y aguja */
+.patch-card .pw::before, .patch-card .pw::after { content: ""; position: absolute; left: 50%; z-index: 2; translate: -50% 0; }
+.patch-card .pw::after { top: -5px; width: 9px; height: 9px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, rgb(255 255 255 / .75) 0 1.4px, transparent 1.8px), var(--pin, #f0cf7a); box-shadow: 0 1px 2px rgb(0 0 0 / .5); }
+.patch-card .pw::before { top: 1px; width: 1.2px; height: 13px; background: #d5d7e0; }
+.patch-card .patch {
+  --cloth: #6e4a7e; --thread: #f0cf7a;
+  position: absolute; inset: 0; display: grid; place-items: center; rotate: -2deg; color: var(--thread);
+  background-color: var(--cloth);
+  clip-path: polygon(0 4%, 6% 0, 12% 4%, 18% 0, 24% 4%, 30% 0, 36% 4%, 42% 0, 48% 4%, 54% 0, 60% 4%, 66% 0, 72% 4%, 78% 0, 84% 4%, 90% 0, 96% 4%, 100% 0,
+    96% 10%, 100% 16%, 96% 22%, 100% 28%, 96% 34%, 100% 40%, 96% 46%, 100% 52%, 96% 58%, 100% 64%, 96% 70%, 100% 76%, 96% 82%, 100% 88%, 96% 94%, 100% 100%,
+    94% 96%, 88% 100%, 82% 96%, 76% 100%, 70% 96%, 64% 100%, 58% 96%, 52% 100%, 46% 96%, 40% 100%, 34% 96%, 28% 100%, 22% 96%, 16% 100%, 10% 96%, 4% 100%, 0 96%,
+    4% 90%, 0 84%, 4% 78%, 0 72%, 4% 66%, 0 60%, 4% 54%, 0 48%, 4% 42%, 0 36%, 4% 30%, 0 24%, 4% 18%, 0 12%, 4% 6%);
+}
+/* trama de la tela y pespunte alrededor */
+.patch-card .patch::before { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgb(0 0 0 / .12) 0 1px, transparent 1px 2.5px), repeating-linear-gradient(90deg, rgb(255 255 255 / .05) 0 1px, transparent 1px 2.5px); }
+.patch-card .patch::after { content: ""; position: absolute; inset: 7px; border: 1.5px dashed rgb(255 255 255 / .45); border-radius: 2px; }
+.patch-card .patch .ic { position: relative; z-index: 1; width: 32px; height: 32px; stroke-width: 1.9; stroke-dasharray: 2.1 1.1; filter: drop-shadow(.6px 1px .6px rgb(0 0 0 / .6)); }
+.patch-text { font-size: 12.5px; line-height: 1.25; }
+.patch-text b { display: block; font-weight: 620; }
+.patch-text small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.patch-card:hover .patch { filter: brightness(1.08); }
+.patch-card:focus-visible { outline-offset: 4px; }
+/* cada mezcla con su tela: vichy, rayas, lunares, ramitas y terciopelo */
+.patch-card[data-mix="redescubre"] .patch { --cloth: #6e4a7e; --thread: #f0cf7a; background-image: linear-gradient(90deg, rgb(255 255 255 / .22) 50%, transparent 50%), linear-gradient(rgb(255 255 255 / .22) 50%, transparent 50%); background-size: 12px 12px; }
+.patch-card[data-mix="top"] .patch { --cloth: #3f7a6e; --thread: #f3ebf1; rotate: 1.5deg; background-image: repeating-linear-gradient(90deg, rgb(255 255 255 / .25) 0 3px, transparent 3px 10px), repeating-linear-gradient(90deg, rgb(0 0 0 / .2) 0 1px, transparent 1px 10px); }
+.patch-card[data-mix="recientes"] .patch { --cloth: #a85a70; --thread: #cbb6f2; rotate: -1deg; background-image: radial-gradient(circle, rgb(255 255 255 / .55) 1.6px, transparent 2.1px), radial-gradient(circle, rgb(255 255 255 / .55) 1.6px, transparent 2.1px); background-size: 12px 12px; background-position: 0 0, 6px 6px; }
+.patch-card[data-mix="momento"] .patch { --cloth: #a98432; --thread: #f8e7b0; rotate: 2deg; background-image: radial-gradient(ellipse 2px 3.4px at 50% 40%, rgb(255 255 255 / .4) 98%, transparent), radial-gradient(circle, rgb(255 255 255 / .3) 1.1px, transparent 1.5px); background-size: 14px 14px, 14px 14px; background-position: 0 0, 7px 9px; }
+.patch-card[data-mix="favoritos"] .patch { --cloth: #4e5a9a; --thread: #f6b3c3; rotate: -1.5deg; background-image: radial-gradient(circle at 30% 25%, rgb(255 255 255 / .16), transparent 60%); }
+.patch-card[data-mix="redescubre"] .pw { --pin: #f0cf7a; }
+.patch-card[data-mix="top"] .pw { --pin: #f3ebf1; }
+.patch-card[data-mix="recientes"] .pw { --pin: #cbb6f2; }
+.patch-card[data-mix="momento"] .pw { --pin: #f0a3b5; }
+.patch-card[data-mix="favoritos"] .pw { --pin: #a9cfa9; }
+@media (min-width: 900px) { .patches { margin-right: 0; padding-right: 0; gap: 22px; } .patch-card { width: 104px; } .patch-card .pw { width: 104px; height: 104px; } }
+
+/* ---------- Mini reproductor en el móvil: una tarjeta de lino que flota sobre la navegación ---------- */
+@media (max-width: 899px) {
+  #mini {
+    margin: 0 10px 6px; border: 0; border-radius: 16px; overflow: hidden;
+    box-shadow: 0 -14px 24px -6px var(--bg), 0 8px 16px -8px rgb(0 0 0 / .8), inset 0 1px 0 rgb(255 255 255 / .06), inset 0 0 0 1px var(--line);
+  }
+  #mini .bar { padding: 6px 6px 0 10px; gap: 8px; }
+  #mini .open { gap: 12px; }
+  #mini .cover { width: 44px; border-radius: 6px; box-shadow: 0 5px 10px -6px rgb(0 0 0 / .8), 0 0 0 1px rgb(255 255 255 / .06); }
+  #mini .icon-btn.mob:not(.play) { color: var(--text); }
+  /* el progreso, un pespunte arriba: lo escuchado en puntadas y lo que falta en puntitos */
+  #mini .line { left: 14px; right: 14px; top: 5px; height: 2px;
+    background: radial-gradient(circle, color-mix(in srgb, var(--muted) 45%, transparent) 0 1px, transparent 1.3px) 0 50% / 9px 2px repeat-x; }
+  #mini .line i { height: 2px; background: repeating-linear-gradient(90deg, var(--accent) 0 6px, transparent 6px 9px), var(--surface); }
+  /* la navegación, sin caja: queda sobre el lino */
+  #nav { background: transparent; border-top: 0; }
+}
+@media (max-width: 899px) and (prefers-color-scheme: light) {
+  #mini { box-shadow: 0 -14px 24px -6px var(--bg), 0 8px 16px -8px rgb(60 20 50 / .3), inset 0 0 0 1px var(--line); }
+}

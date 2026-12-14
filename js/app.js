@@ -318,12 +318,15 @@ function viewHome() {
   const newest = albums().sort((a, b) => b.addedAt - a.addedAt).slice(0, 12);
   const topMoods = recs.tagCounts().moods.filter(([, n]) => n >= 3).slice(0, 6);
   show(`<div class="head"><h1>${hello}</h1></div>
-    <div class="mixes">${Object.entries(MIXES).filter(([, m]) => !m.hideEmpty || m.get().length).map(([id, m]) => id === 'diaria'
-      // La Mezcla diaria va delante, en su bastidor bordado.
-      ? `<a class="mix feature" href="#/mix/${id}">${HOOP}<span><span class="kind">Hecha para ti</span><b>${m.title}</b><small>${m.sub}</small></span></a>`
-      : `<a class="mix" href="#/mix/${id}"><span class="badge" style="--hue:${m.hue}">${icon(m.icon)}</span><span><b>${m.title}</b><small>${m.sub}</small></span></a>`).join('')}
-      <a class="mix" href="#/favoritos"><span class="badge" style="--hue:340">${icon('heart')}</span><span><b>Canciones que te gustan</b><small>${plural(allTracks().filter(t => isFav(t.id)).length, 'canción', 'canciones')}</small></span></a>
-    </div>
+    ${(() => {
+      // La Mezcla diaria va delante, en su bastidor bordado; el resto de mezclas, en una fila de retales.
+      const mixes = Object.entries(MIXES).filter(([, m]) => !m.hideEmpty || m.get().length);
+      const d = MIXES.diaria;
+      const patch = (href, id, ic, title, sub = '', tip = '') => `<a class="patch-card" href="${href}" data-mix="${id}"${tip ? ` title="${tip}"` : ''}><span class="pw"><span class="patch">${icon(ic)}</span></span><span class="patch-text"><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span></a>`;
+      return `<a class="mix feature" href="#/mix/diaria">${HOOP}<span><span class="kind">Hecha para ti</span><b>${d.title}</b><small>${d.sub}</small></span></a>
+    <div class="patches">${mixes.filter(([id]) => id !== 'diaria').map(([id, m]) => patch(`#/mix/${id}`, id, m.icon, m.title, '', m.sub)).join('')}${
+      patch('#/favoritos', 'favoritos', 'heart', 'Canciones que te gustan', plural(allTracks().filter(t => isFav(t.id)).length, 'canción', 'canciones'))}</div>`;
+    })()}
     ${topMoods.length ? `<h2>Por ambiente</h2><div class="mixes">${topMoods.map(([m, n]) =>
       `<a class="mix" href="#/ambiente/${enc(m)}"><span class="badge" style="--hue:${MOOD_HUE(m)}">${icon('spark')}</span><span><b style="text-transform:capitalize">${esc(m)}</b><small>${plural(n, 'canción', 'canciones')}</small></span></a>`).join('')}</div>` : ''}
     ${recent.length ? `<h2>Escuchado hace poco</h2>${rows(recent)}` : ''}
