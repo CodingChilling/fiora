@@ -178,7 +178,7 @@ export function initStats(c) {
   // ======================================================== sección de Perfil
   function section(d) {
     const body = !d.plays && tab === 'resumen' ? '' : tab === 'tiempo' ? tabTime() : tab === 'gustos' ? tabTaste() : tab === 'biblioteca' ? tabLibrary() : tab === 'conexiones' ? tabLinks() : statsBody(d);
-    return `<div class="sx-head"><h2 id="pf-stats">Mis estadísticas</h2>${X.monthsWithData(S.hist.days).length ? `<button class="btn sm" data-act="sx-recap">${icon('star')}Resumen del mes</button><button class="btn sm" data-act="sx-recap-year">${icon('star')}Tu ${X.yearsWithData(S.hist.days)[0]}</button>` : ''}</div>
+    return `<div class="sx-head"><h2 id="pf-stats">Mis estadísticas</h2>${X.monthsWithData(S.hist.days).length ? `<span class="sx-acts"><button class="btn sm" data-act="sx-recap">${icon('star')}Resumen del mes</button><button class="btn sm" data-act="sx-recap-year">${icon('star')}Tu ${X.yearsWithData(S.hist.days)[0]}</button></span>` : ''}</div>
       <nav class="sx-tabs" aria-label="Estadísticas">${TABS.map(([id, label]) => `<button class="${id === tab ? 'on' : ''}" data-act="sx-tab" data-t="${id}" aria-pressed="${id === tab}">${label}</button>`).join('')}</nav>
       <div class="sx-body" data-sx-tab="${tab}">${body || c.empty('chart', 'Aún no hay escuchas', 'Pon música un rato y aquí verás cuánto escuchas, cuándo y qué.')}</div>`;
   }
@@ -207,12 +207,37 @@ export function initStats(c) {
       creature,
     };
   }
+  /**
+   * Canciones para los cromos, cada una con su motivo y sin inventar nada: las escuchas por canción solo
+   * existen «de siempre», así que se usan tus más escuchadas, la más escuchada del género del periodo y
+   * alguna que llegó a la biblioteca en ese periodo. Solo de la biblioteca y con audio.
+   */
+  function recapSongs(period, r) {
+    const plays = t => S.stats[t.id]?.plays || 0;
+    const lib = allTracks().filter(t => !t.radio && (t.hasBlob || t.cloudName || t.url));
+    const ranked = lib.filter(plays).sort((a, b) => plays(b) - plays(a));
+    const rank = new Map(ranked.map((t, i) => [t.id, i + 1]));
+    const [y, m] = period.split('-').map(Number);
+    const from = new Date(y, m ? m - 1 : 0, 1).getTime(), to = m ? new Date(y, m, 1).getTime() : new Date(y + 1, 0, 1).getTime();
+    const when = m ? new Date(y, m - 1, 15).toLocaleDateString('es', { month: 'long' }) : String(y);
+    const song = (t, why) => ({ t, id: t.id, title: t.title || 'Sin título', artist: /^(artista desconocido|unknown artist|desconocido)$/i.test((t.artist || '').trim()) ? '' : t.artist || '', why });
+    const special = {};
+    if (ranked[0]) special.alltime = song(ranked[0], 'Tu canción de siempre');
+    const g = r.genres[0]?.name, gl = g?.toLowerCase();
+    const inGenre = g && ranked.find(t => [t.genre, ...(t.genres || [])].some(v => v && v.toLowerCase() === gl));
+    if (inGenre) special.genres = song(inGenre, `La que más has escuchado de ${g}`);
+    const fresh = lib.filter(t => t.addedAt >= from && t.addedAt < to).sort((a, b) => plays(b) - plays(a) || b.addedAt - a.addedAt)[0];
+    if (fresh) special.discover = song(fresh, `Llegó a tu biblioteca en ${when}`);
+    const pool = (ranked.length ? ranked : lib).slice(0, 40).map(t => song(t, rank.has(t.id) ? `Tu nº ${rank.get(t.id)} de siempre` : 'De tu biblioteca'));
+    return { special, pool };
+  }
+  const recapAudio = { src: player.previewSrc, volume: player.volume, playing: () => player.P.playing, pause: player.pause, resume: player.resume };
   async function openRecap(period) {
     const periods = [...X.yearsWithData(S.hist.days), ...X.monthsWithData(S.hist.days)];
     if (!periods.length) return toast('Todavía no hay ningún mes con escuchas');
     try {
       const W = await import('./wrapped.js');
-      await W.openWrapped({ periods, period, esc, deliver, toast, recap: p => X.periodRecap(S.hist.days, habits.H.days, p, dayKey()), extra: recapExtra });
+      await W.openWrapped({ periods, period, esc, deliver, toast, recap: p => X.periodRecap(S.hist.days, habits.H.days, p, dayKey()), extra: recapExtra, songs: recapSongs, audio: recapAudio });
     } catch (e) { console.error(e); toast('No se pudo abrir el resumen'); }
   }
 

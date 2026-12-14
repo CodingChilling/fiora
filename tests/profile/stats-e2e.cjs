@@ -104,9 +104,13 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
   await A.reload(); await A.waitForSelector('.sx-tabs');
   check(await A.$eval('.sx-tabs button.on', e => e.dataset.t) === 'conexiones', 'La pestaña elegida se recuerda');
 
-  // --- Resúmenes (mes y año), a pantalla completa
+  // --- Resúmenes (mes y año): un sobre de cromos que se abre y se desliza; cada cromo trae su canción
   check(!!(await A.$('[data-act="sx-recap-year"]')), 'Además del resumen del mes se ofrece el del año');
-  await A.click('[data-act="sx-recap"]'); await A.waitForSelector('dialog.wr[open] .wr-slide.on');
+  // algo sonando en Fiora antes de abrir: el resumen lo pausa y lo devuelve al cerrar
+  await A.evaluate(async () => { const pl = await import('./js/player.js'), st = await import('./js/store.js'); pl.playQueue([...st.S.tracks.values()].filter(t => !t.radio).slice(0, 3), 0); });
+  const mainOn = await until(A, async () => (await import('./js/player.js')).P.playing);
+  const plays = () => A.evaluate(async () => { const st = await import('./js/store.js'); return Object.values(st.S.hist.days).reduce((n, v) => n + v[0], 0); });
+  await A.click('[data-act="sx-recap"]'); await A.waitForSelector('dialog.wr[open] [data-pack]');
   const periods = await A.$$eval('[data-recap-month] option', o => o.map(x => x.value));
   const months = periods.filter(p => p.length === 7), years = periods.filter(p => p.length === 4);
   check(months.length >= 10 && years.length >= 1 && await A.$eval('dialog.wr', d => d.dataset.month) === months[0], `Se abre el mes más reciente y se puede elegir entre ${months.length} meses y ${years.length} años`);
@@ -116,78 +120,127 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
   const slideIds = () => A.$$eval('.wr-slide', s => s.map(x => x.dataset.slide));
   const at = () => A.$eval('dialog.wr', d => d.dataset.at);
   const goTo = async id => { for (let k = 0; k < 20 && await at() !== id; k++) await A.keyboard.press('ArrowRight'); return await at() === id; };
-  await A.click('[data-wr-pause]');
+  const songNow = () => A.$eval('dialog.wr', d => d.dataset.song || '');
+  // el sobre, cerrado
+  const pack = await A.evaluate(() => ({ deck: document.querySelector('.wr-deck').hidden, count: document.querySelector('.wr-count').textContent, txt: document.querySelector('[data-pack]').textContent, nav: getComputedStyle(document.querySelector('.wr-nav')).visibility }));
+  check(await at() === 'pack' && pack.deck && pack.count === 'Sobre cerrado' && /cromos · con música/.test(pack.txt) && pack.nav === 'hidden', 'Primero aparece un sobre de cromos cerrado, sin mazo ni navegación');
+  await A.keyboard.press('ArrowRight'); await A.waitForTimeout(200);
+  check(await at() === 'pack', 'Las flechas no se saltan el sobre');
+  // abrirlo tirando de la tira de arriba
+  const strip = await A.$eval('.wr-pack-top', e => { const r = e.getBoundingClientRect(); return [r.left, r.top + r.height / 2, r.width]; });
+  await A.mouse.move(strip[0] + 10, strip[1]); await A.mouse.down();
+  for (let k = 1; k <= 6; k++) { await A.mouse.move(strip[0] + 10 + k * strip[2] * 0.06, strip[1]); await A.waitForTimeout(16); }
+  const tearing = await A.$eval('[data-pack]', e => parseFloat(e.style.getPropertyValue('--p')) || 0);
+  for (let k = 7; k <= 14; k++) { await A.mouse.move(strip[0] + 10 + k * strip[2] * 0.06, strip[1]); await A.waitForTimeout(16); }
+  await A.mouse.up(); await A.waitForTimeout(200);
+  check(tearing > 0.2 && tearing < 1 && await A.$eval('dialog.wr', d => d.classList.contains('opened')) && await at() === 'intro', `Se abre tirando de la tira del sobre (que se va rasgando: ${Math.round(tearing * 100)} %)`);
+  await A.waitForTimeout(1200);
+  check(await A.$eval('[data-pack]', e => e.hidden) && await A.$eval('.wr-count', e => e.textContent) === `1 / ${(await slideIds()).length}`, 'El sobre desaparece y queda el mazo, con el contador de cromos');
   const rec = await recOf(months[0]);
-  const intro = await A.evaluate(() => { const t = document.querySelector('.wr-slide.on .wr-title'); return { chars: t.querySelectorAll('.ch').length, sr: t.querySelector('.wr-sr').textContent, ring: !!document.querySelector('.wr-slide.on > .wr-ring'), ghost: !!document.querySelector('.wr-slide.on .wr-ghost') }; });
-  check(intro.chars === intro.sr.length && intro.ring && intro.ghost, `Portada con letras que entran una a una (${intro.sr}), sello giratorio y palabra gigante de fondo`);
-  await A.keyboard.press('ArrowRight');
-  const trans = await A.evaluate(() => [!!document.querySelector('.wr-slide.out'), document.querySelector('.wr-slide.on').classList.contains('enter'), document.querySelector('dialog.wr').classList.contains('go')]);
-  await A.waitForTimeout(1600);
-  const after = await A.evaluate(() => [!!document.querySelector('.wr-slide.out'), document.querySelectorAll('.wr-fx .wr-pop i').length, document.querySelector('.wr-slide.on .wr-num').classList.contains('hit')]);
-  check(trans.every(Boolean) && !after[0], 'Al pasar de diapositiva hay transición de salida y de entrada con el barrido del estilo');
-  check(after[1] > 10 && after[2], `Al terminar la cuenta, el número da un golpe y suelta ${after[1]} chispas`);
-  const minTxt = await A.innerText('.wr-slide.on');
+  const intro = await A.evaluate(() => { const s = document.querySelector('.wr-slide[data-pos="on"]'), t = s.querySelector('.wr-title'); return { chars: t.querySelectorAll('.ch').length, sr: t.querySelector('.wr-sr').textContent, ring: !!s.querySelector(':scope > .wr-ring'), ghost: !!s.querySelector('.wr-ghost'), head: s.querySelector('.wr-chead').textContent, behind: document.querySelectorAll('.wr-slide:is([data-pos="n1"], [data-pos="n2"])').length, role: s.getAttribute('aria-roledescription') }; });
+  check(intro.chars === intro.sr.length && intro.ring && intro.ghost && /Nº 01/.test(intro.head) && intro.behind === 2 && intro.role === 'cromo', `Cromo 1 (${intro.sr}): letras que entran, sello, número de cromo y dos cromos apilados detrás`);
+  // la música: el primero suena y Fiora se pausa
+  check(await until(A, () => !!document.querySelector('dialog.wr').dataset.song), 'El cromo empieza a sonar con su canción');
+  const song1 = await songNow();
+  const foot = await A.evaluate(() => { const f = document.querySelector('.wr-slide[data-pos="on"] .wr-tune'); return { id: f.dataset.track, playing: f.classList.contains('playing'), title: f.querySelector('b')?.textContent, why: f.querySelector('small')?.textContent }; });
+  check(foot.id === song1 && foot.playing && foot.title && foot.why, `Su pie dice qué canción es y por qué está ahí («${foot.title}» · ${foot.why})`);
+  check(mainOn && await A.evaluate(async () => !(await import('./js/player.js')).P.playing), 'Lo que sonaba en Fiora se pausa mientras suena el cromo');
+  const playsBefore = await plays();   // desde aquí solo suenan los cromos
+  // no avanza solo
+  await A.waitForTimeout(6500);
+  check(await at() === 'intro', 'No avanza solo: cada cromo se pasa a mano');
+  // deslizar a la izquierda: el siguiente; a la derecha: vuelve el de antes
+  const card = async () => A.$eval('.wr-slide[data-pos="on"]', e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.width]; });
+  const swipe = async dx => { const [x, y] = await card(); await A.mouse.move(x, y); await A.mouse.down(); for (let k = 1; k <= 10; k++) { await A.mouse.move(x + dx * k / 10, y + 2); await A.waitForTimeout(16); } await A.mouse.up(); await A.waitForTimeout(650); };
+  await swipe(-260);
+  check(await at() === 'minutes' && await A.$eval('.wr-slide[data-slide="intro"]', e => e.dataset.pos) === 'p1', 'Deslizar el cromo a la izquierda saca el siguiente; el visto queda a un lado');
+  check(await until(A, s1 => { const s = document.querySelector('dialog.wr').dataset.song; return !!s && s !== s1; }, song1), 'El cromo nuevo trae otra canción');
+  await A.waitForTimeout(1500);
+  const after = await A.evaluate(() => [document.querySelectorAll('.wr-fx .wr-pop i').length, document.querySelector('.wr-slide[data-pos="on"] .wr-num').classList.contains('hit')]);
+  check(after[0] > 10 && after[1], `Al terminar la cuenta, el número da un golpe y suelta ${after[0]} chispas`);
+  const minTxt = await A.innerText('.wr-slide[data-pos="on"]');
   check(minTxt.includes(String(rec.min)) && minTxt.includes(`${rec.days}`) && minTxt.includes(`de ${rec.elapsed} días`), `Minutos del mes con su cuenta animada (${rec.min} min, ${rec.days} de ${rec.elapsed} días)`);
+  const short = await swipe(60) || await at();
+  check(short === 'minutes', 'Un arrastre corto no cambia de cromo: vuelve a su sitio');
+  await swipe(260);
+  check(await at() === 'intro' && await until(A, s1 => document.querySelector('dialog.wr').dataset.song === s1, song1), 'Deslizar a la derecha recupera el cromo anterior, con su canción');
   const allText = await A.$$eval('.wr-slide', s => s.map(x => x.textContent).join(' '));
   check(/de siempre/i.test(allText) && /no se guardan por mes/.test(allText), 'Dice claramente qué dato es «de siempre» y no del mes');
   const ids0 = await slideIds();
-  check(['intro', 'minutes', 'record', 'clock', 'genres', 'discover', 'sessions', 'persona', 'final'].every(x => ids0.includes(x)), `Diapositivas del mes: ${ids0.join(', ')}`);
-  await A.keyboard.press('ArrowLeft');
-  check(await at() === 'intro', 'Con las flechas del teclado se avanza y se vuelve');
-  // avanza solo, y la pausa lo detiene
-  await A.click('[data-wr-pause]'); await A.waitForTimeout(7300);
-  check(await at() === 'minutes', 'Avanza solo cada pocos segundos');
-  await A.click('[data-wr-pause]'); await A.waitForTimeout(7000);
-  check(await at() === 'minutes' && await A.$eval('[data-wr-pause]', b => b.getAttribute('aria-label')) === 'Seguir', 'El botón de pausa lo detiene');
-  // todos los estilos: ninguna palabra grande se sale y nada desborda en horizontal
-  const bad = [], leftovers = [];
+  check(['intro', 'minutes', 'record', 'clock', 'genres', 'discover', 'sessions', 'persona', 'final'].every(x => ids0.includes(x)), `Cromos del mes: ${ids0.join(', ')}`);
+  const tracks = await A.$$eval('.wr-tune[data-track]', f => f.map(x => x.dataset.track));
+  check(tracks.length === ids0.length && new Set(tracks).size >= Math.min(6, tracks.length), `Cada cromo tiene canción (${new Set(tracks).size} distintas en ${tracks.length} cromos)`);
+  await A.keyboard.press('ArrowRight'); await A.keyboard.press('ArrowRight'); await A.keyboard.press('ArrowLeft');
+  check(await at() === ids0[1], 'Con las flechas del teclado se avanza y se vuelve');
+  // silenciar
+  await A.click('[data-wr-sound]'); await A.waitForTimeout(200);
+  const muted = await A.evaluate(() => ({ song: document.querySelector('dialog.wr').dataset.song, pressed: document.querySelector('[data-wr-sound]').getAttribute('aria-pressed'), playing: document.querySelectorAll('.wr-tune.playing').length }));
+  await A.keyboard.press('ArrowRight'); await A.waitForTimeout(800);
+  check(!muted.song && muted.pressed === 'false' && !muted.playing && !(await songNow()), 'El botón de sonido lo silencia, también al pasar de cromo');
+  await A.click('[data-wr-sound]');
+  check(await until(A, () => !!document.querySelector('dialog.wr').dataset.song), 'Y vuelve a sonar al activarlo');
+  // todos los estilos: ninguna palabra grande se sale, nada desborda y nada pisa la canción del pie
+  const bad = [];
   for (const p of periods) {
-    await A.selectOption('[data-recap-month]', p); await A.waitForSelector(`dialog.wr[data-month="${p}"]`); await A.focus('[data-wr-next]');
+    await A.selectOption('[data-recap-month]', p); await A.waitForSelector(`dialog.wr[data-month="${p}"]`);
+    if (await at() !== 'pack') bad.push(`${p}: no vuelve al sobre`);
+    await A.click('[data-pack-open]'); await A.focus('[data-wr-next]');
     const n = (await slideIds()).length;
     for (let k = 0; k < n; k++) {
-      const o = await A.evaluate(() => { for (const an of document.getAnimations()) if (an.effect?.getTiming().iterations !== Infinity) an.finish(); const s = document.querySelector('.wr-slide.on'); return [...s.querySelectorAll('.wr-title, .wr-big')].filter(e => e.scrollWidth > e.parentElement.clientWidth + 1).length + [...s.querySelectorAll('.wr-body > *')].filter(e => { const r = e.getBoundingClientRect(), f = document.querySelector('.wr-frame').getBoundingClientRect(); return r.left < f.left - 1 || r.right > f.right + 1; }).length; });
+      const o = await A.evaluate(() => {
+        for (const an of document.getAnimations()) if (an.effect?.getTiming().iterations !== Infinity) an.finish();
+        const s = document.querySelector('.wr-slide[data-pos="on"]'), f = s.getBoundingClientRect(), tune = s.querySelector('.wr-tune').getBoundingClientRect();
+        return [...s.querySelectorAll('.wr-title, .wr-big')].filter(e => e.scrollWidth > e.parentElement.clientWidth + 1).length
+          + [...s.querySelectorAll('.wr-body > *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < f.left - 1 || r.right > f.right + 1 || r.bottom > tune.top + 1); }).length
+          + [...s.querySelectorAll('.wr-slide .kin')].filter(e => getComputedStyle(e).backgroundImage !== 'none').length;
+      });
       if (o) bad.push(`${p}/${await at()}`);
-      // el barrido entre diapositivas termina invisible y los títulos animados no llevan degradado en el contenedor
-      const left = await A.evaluate(() => (getComputedStyle(document.querySelector('.wr-wipe')).opacity !== '0' ? 1 : 0) + [...document.querySelectorAll('.wr-slide.on .kin')].filter(e => getComputedStyle(e).backgroundImage !== 'none').length);
-      if (left) leftovers.push(`${p}/${await at()}`);
       await A.keyboard.press('ArrowRight');
     }
   }
-  check(leftovers.length === 0, `Ningún barrido se queda a medias en pantalla ni ensucia los títulos${leftovers.length ? `: ${leftovers.slice(0, 6).join(', ')}` : ''}`);
-  check(bad.length === 0, `En los ${periods.length} periodos, todo cabe sin cortarse${bad.length ? `: ${bad.slice(0, 6).join(', ')}` : ''}`);
-  const fr = await A.$eval('.wr-frame', e => { const r = e.getBoundingClientRect(); return [r.width, r.height, r.left]; });
-  check(Math.abs(fr[0] - fr[1] * 9 / 16) < 2 && Math.abs(fr[2] - (1280 - fr[0]) / 2) < 2, 'En pantallas anchas se muestra como una story vertical centrada');
+  check(bad.length === 0, `En los ${periods.length} periodos, cada cromo cabe entero sin pisar su canción${bad.length ? `: ${bad.slice(0, 6).join(', ')}` : ''}`);
+  const fr = await A.$eval('.wr-slide[data-pos="on"]', e => { const r = e.getBoundingClientRect(); return [r.width, r.height, r.left + r.width / 2]; });
+  check(fr[0] / fr[1] > 0.58 && fr[0] / fr[1] < 0.69 && Math.abs(fr[2] - 640) < 2, `En pantallas anchas el cromo mantiene su proporción de cromo y queda centrado (${Math.round(fr[0])}×${Math.round(fr[1])})`);
   // la criatura de verdad: la escena 3D del Perfil, que se forma a partir de una nube
-  await A.selectOption('[data-recap-month]', months[0]); await A.waitForSelector(`dialog.wr[data-month="${months[0]}"]`); await A.focus('[data-wr-next]');
+  await A.selectOption('[data-recap-month]', months[0]); await A.waitForSelector(`dialog.wr[data-month="${months[0]}"]`); await A.click('[data-pack-open]'); await A.focus('[data-wr-next]');
   if (await goTo('creature')) {
     await A.waitForTimeout(5200);
-    const pet = await A.evaluate(() => { const s = document.querySelector('.wr-slide.on [data-pet]'), c = s?.querySelector('canvas'); return { mode: s?.dataset.mode, label: s?.getAttribute('aria-label'), w: c?.width || 0, name: document.querySelector('.wr-slide.on .wr-word .wr-sr')?.textContent, burst: document.querySelectorAll('.wr-fx .wr-pop').length, hidden: [...document.querySelectorAll('.wr-slide.on .ch')].filter(x => getComputedStyle(x).opacity === '0').length }; });
-    check(pet.mode === '3d' && pet.w > 100 && pet.label === pet.name && pet.burst > 0, `La diapositiva de la criatura muestra la criatura 3D de verdad (${pet.name}), que se forma y estalla al aparecer`);
+    const pet = await A.evaluate(() => { const s = document.querySelector('.wr-slide[data-pos="on"] [data-pet]'), c = s?.querySelector('canvas'); return { mode: s?.dataset.mode, label: s?.getAttribute('aria-label'), w: c?.width || 0, name: document.querySelector('.wr-slide[data-pos="on"] .wr-word .wr-sr')?.textContent, burst: document.querySelectorAll('.wr-fx .wr-pop').length, hidden: [...document.querySelectorAll('.wr-slide[data-pos="on"] .ch')].filter(x => getComputedStyle(x).opacity === '0').length }; });
+    check(pet.mode === '3d' && pet.w > 100 && pet.label === pet.name && pet.burst > 0, `El cromo de la criatura muestra la criatura 3D de verdad (${pet.name}), que se forma y estalla al aparecer`);
     check(pet.hidden === 0, 'Ninguna letra se queda invisible al terminar de entrar');
     await A.selectOption('[data-recap-month]', months[1]); await A.waitForSelector(`dialog.wr[data-month="${months[1]}"]`);
     check(!(await A.$('.wr-pet-cv')), 'Al cambiar de periodo se libera la escena 3D');
-  } else check(false, 'El mes actual tiene diapositiva de criatura');
+  } else check(false, 'El mes actual tiene cromo de criatura');
   // el año
   await A.selectOption('[data-recap-month]', years[0]); await A.waitForSelector(`dialog.wr[data-month="${years[0]}"]`);
   const yr = await recOf(years[0]);
-  check(await A.$eval('dialog.wr', d => d.dataset.theme) === 'gala' && (await slideIds()).includes('months') && /Este año/.test(await A.$$eval('.wr-slide', s => s.map(x => x.textContent).join(' '))) && yr.series.length === 12, `Resumen del año ${years[0]}: estilo de gala y los meses del año (${yr.min} min)`);
+  check(await A.$eval('dialog.wr', d => d.dataset.theme) === 'gala' && (await slideIds()).includes('months') && /Este año/.test(await A.$$eval('.wr-slide', s => s.map(x => x.textContent).join(' '))) && /Colección del año/i.test(await A.textContent('[data-pack]')) && yr.series.length === 12, `Resumen del año ${years[0]}: sobre de gala y los meses del año (${yr.min} min)`);
   // otro mes y su imagen
-  await A.selectOption('[data-recap-month]', months[3]); await A.waitForSelector(`dialog.wr[data-month="${months[3]}"]`); await A.focus('[data-wr-next]');
-  check(await A.$eval('dialog.wr', d => d.dataset.theme) === info.themes[3] && await at() === 'intro', 'Al elegir otro mes cambia el estilo y empieza desde el principio');
+  await A.selectOption('[data-recap-month]', months[3]); await A.waitForSelector(`dialog.wr[data-month="${months[3]}"]`);
+  check(await A.$eval('dialog.wr', d => d.dataset.theme) === info.themes[3] && await at() === 'pack', 'Al elegir otro mes cambia el estilo y vuelve a salir su sobre');
+  await A.focus('[data-pack-open]'); await A.keyboard.press('Enter'); await A.waitForTimeout(100);
+  check(await at() === 'intro', 'El sobre también se abre con el teclado');
   await goTo('final');
   if (SHOTS) await A.screenshot({ path: `${SHOTS}/stats-resumen-final.png` });
-  const [dl] = await Promise.all([A.waitForEvent('download', { timeout: 15000 }), A.click('.wr [data-ok]')]);
+  const [dl] = await Promise.all([A.waitForEvent('download', { timeout: 15000 }), A.click('.wr-slide[data-pos="on"] [data-ok]')]);
   const file = await dl.path(), size = fs.statSync(file).size;
   const dims = await A.evaluate(async b64 => { const im = new Image(); im.src = `data:image/png;base64,${b64}`; await im.decode(); return [im.width, im.height]; }, fs.readFileSync(file).toString('base64'));
   check(dl.suggestedFilename() === `fiora-${months[3]}.png` && fs.readFileSync(file).subarray(1, 4).toString() === 'PNG' && size > 20000 && dims.join() === '1080,1920', `Se guarda como imagen PNG vertical ${dims.join('×')} (${Math.round(size / 1024)} KB)`);
   if (SHOTS) fs.copyFileSync(file, `${SHOTS}/stats-resumen-imagen.png`);
-  // cerrar: con Escape y con el botón «atrás»
+  await A.click('.wr-slide[data-pos="on"] [data-wr-again]'); await A.waitForTimeout(100);
+  check(await at() === 'intro', '«Ver otra vez» vuelve al primer cromo');
+  // cerrar: con Escape y con el botón «atrás»; la música del cromo se apaga y Fiora sigue donde estaba
+  const playsAfter = await plays();
+  check(playsAfter === playsBefore, `Las canciones de los cromos no cuentan como escuchas (${playsBefore} → ${playsAfter}, tras escucharlas en todos los cromos)`);
   await A.keyboard.press('Escape'); await A.waitForTimeout(300);
   check(!(await A.$('dialog.wr')) && !!(await A.$('.sx-tabs')), 'Escape lo cierra y se vuelve a Estadísticas');
+  check(await A.evaluate(async () => (await import('./js/player.js')).P.playing), 'Al cerrar, vuelve a sonar lo que sonaba en Fiora');
+  await A.evaluate(async () => (await import('./js/player.js')).pause());
   await A.click('[data-act="sx-recap-year"]'); await A.waitForSelector('dialog.wr[open]');
   check(await A.$eval('dialog.wr', d => d.dataset.month) === years[0], 'El botón del año abre el resumen del año');
   await A.goBack(); await A.waitForTimeout(300);
   check(!(await A.$('dialog.wr')) && /#\/perfil/.test(A.url()), 'El botón «atrás» lo cierra sin salir de Perfil');
+  check(await A.evaluate(async () => !(await import('./js/player.js')).P.playing), 'Si no sonaba nada, al cerrar sigue sin sonar nada');
 
   // --- móvil
   const B = await device('B', true);
@@ -204,21 +257,51 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
   await B.tap(`.heat i[data-day="${today.k}"]`); await B.waitForTimeout(200);
   check(await B.evaluate(() => !document.querySelector('#tip').hidden), 'Móvil: tocar un día muestra sus datos');
 
-  // resumen en el móvil: tocar a la derecha avanza, a la izquierda vuelve
-  await open(B); await B.tap('[data-act="sx-recap"]'); await B.waitForSelector('dialog.wr[open] .wr-slide.on');
-  const mfr = await B.$eval('.wr-frame', e => [e.getBoundingClientRect().width, innerWidth]);
+  // resumen en el móvil: el sobre se abre deslizando el dedo y los cromos se pasan deslizando
+  await open(B); await B.tap('[data-act="sx-recap"]'); await B.waitForSelector('dialog.wr[open] [data-pack]');
   const bAt = () => B.$eval('dialog.wr', d => d.dataset.at);
-  await B.touchscreen.tap(330, 500); await B.waitForTimeout(150); const a1 = await bAt();
-  await B.touchscreen.tap(40, 500); await B.waitForTimeout(150); const a2 = await bAt();
-  check(mfr[0] === mfr[1] && a1 === 'minutes' && a2 === 'intro', 'Móvil: ocupa toda la pantalla; tocar a la derecha avanza y a la izquierda vuelve');
-  if (SHOTS) { await B.touchscreen.tap(330, 500); await B.waitForTimeout(1800); await B.screenshot({ path: `${SHOTS}/stats-resumen-movil.png` }); }
+  const drag = async (sel, dx) => { const [x, y] = await B.$eval(sel, e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+    const cdp = await B.context().newCDPSession(B), pt = (px, py) => [{ x: px, y: py, id: 1 }];
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(x, y) });
+    for (let k = 1; k <= 10; k++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(x + dx * k / 10, y + 1) }); await B.waitForTimeout(16); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await B.waitForTimeout(650); await cdp.detach(); };
+  await drag('.wr-pack-top', 300);
+  check(await bAt() === 'intro', 'Móvil: el sobre se abre deslizando el dedo por la tira');
+  await B.waitForTimeout(1200);
+  const mcard = await B.$eval('.wr-slide[data-pos="on"]', e => { const r = e.getBoundingClientRect(), t = document.querySelector('.wr-top').getBoundingClientRect(), n = document.querySelector('.wr-nav').getBoundingClientRect(); return [r.width / innerWidth, r.top >= t.bottom, r.bottom <= n.top]; });
+  check(mcard[0] > 0.85 && mcard[1] && mcard[2], `Móvil: el cromo ocupa casi todo el ancho (${Math.round(mcard[0] * 100)} %) sin tapar la barra de arriba ni la de abajo`);
+  await drag('.wr-slide[data-pos="on"]', -240); const a1 = await bAt();
+  await drag('.wr-slide[data-pos="on"]', 240); const a2 = await bAt();
+  check(a1 === 'minutes' && a2 === 'intro', 'Móvil: deslizar a la izquierda pasa al siguiente cromo y a la derecha vuelve al anterior');
+  // legibilidad: en el móvil nada baja de 12 px y ningún cromo encoge su contenido por debajo del 90 %
+  const small = [];
+  const nB = (await B.$$eval('.wr-slide', s => s.length));
+  for (let k = 0; k < nB; k++) {
+    const o = await B.evaluate(() => {
+      for (const an of document.getAnimations()) if (an.effect?.getTiming().iterations !== Infinity) an.finish();
+      const s = document.querySelector('.wr-slide[data-pos="on"]'), body = s.querySelector('.wr-body'), z = +(body.style.zoom || 1), out = [];
+      for (const el of s.querySelectorAll('*')) {
+        if (el.closest('.wr-sr, .wr-ghost, svg, [aria-hidden="true"]') || ![...el.childNodes].some(x => x.nodeType === 3 && x.textContent.trim()) || !el.getBoundingClientRect().width) continue;
+        const fs = parseFloat(getComputedStyle(el).fontSize) * (body.contains(el) ? z : 1);
+        if (fs < 11.95) out.push(`${el.className || el.tagName} ${fs.toFixed(1)}px`);
+      }
+      if (z < 0.9) out.push(`zoom ${z}`);
+      return out.length ? `${s.dataset.slide}: ${out.slice(0, 2).join(', ')}` : '';
+    });
+    if (o) small.push(o);
+    if (k < nB - 1) { await B.tap('[data-wr-next]'); await B.waitForTimeout(120); }
+  }
+  check(small.length === 0, `Móvil: en los ${nB} cromos ningún texto baja de 12 px${small.length ? `: ${small.slice(0, 4).join(' | ')}` : ''}`);
+  if (SHOTS) await B.screenshot({ path: `${SHOTS}/stats-resumen-movil.png` });
   await B.tap('[data-wr-close]'); await B.waitForTimeout(300);
   await B.emulateMedia({ reducedMotion: 'reduce' });
-  await B.tap('[data-act="sx-recap"]'); await B.waitForSelector('dialog.wr[open]'); await B.waitForTimeout(7200);
-  const stillIntro = await bAt() === 'intro';
+  await B.tap('[data-act="sx-recap"]'); await B.waitForSelector('dialog.wr[open] [data-pack]');
+  await B.tap('[data-pack-open]'); await B.waitForTimeout(300);
+  const calm = await B.evaluate(() => [document.querySelector('dialog.wr').dataset.at, document.querySelector('[data-pack]').hidden, !!document.querySelector('.wr-ghost'), document.querySelectorAll('.wr-fx .wr-pop').length, document.getAnimations().filter(a => a.playState === 'running').length]);
+  await B.waitForTimeout(6500);
+  check(calm[0] === 'intro' && calm[1] && !calm[2] && calm[3] === 0 && calm[4] === 0 && await bAt() === 'intro', 'Con «reducir movimiento» el sobre se abre sin animación, no hay palabras de fondo ni chispas y no avanza solo');
   await B.tap('[data-wr-next]');
-  const calm = await B.evaluate(() => [!!document.querySelector('.wr-ghost'), !!document.querySelector('.wr-slide.out'), document.querySelectorAll('.wr-fx .wr-pop').length]);
-  check(stillIntro && await B.$eval('dialog.wr', d => d.classList.contains('paused') && d.dataset.at === 'minutes') && !calm[0] && !calm[1] && calm[2] === 0, 'Con «reducir movimiento» no avanza solo, ni hay transiciones, palabras de fondo ni chispas');
+  check(await bAt() === 'minutes', 'Con «reducir movimiento» los cromos se pasan igual');
   await B.tap('[data-wr-close]');
 
   check(errs.length === 0, `Sin errores en consola${errs.length ? ': ' + errs.slice(0, 4).join(' | ') : ''}`);

@@ -1398,8 +1398,11 @@ body.dnd, body.dnd * { cursor: grabbing !important; }
 .cr-title small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- Estadísticas por pestañas ---------- */
-.sx-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 28px 0 10px; }
-.sx-head h2 { margin: 0; flex: 1; }
+.sx-head { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; margin: 28px 0 10px; }
+/* el título nunca se parte: si los botones no caben a su lado, bajan a la línea siguiente */
+.sx-head h2 { margin: 0; flex: 1 0 auto; white-space: nowrap; }
+/* los dos botones van juntos: al lado del título si caben y, si no, los dos en la línea de abajo */
+.sx-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .sx-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px 14px; padding: 2px 16px; }
 .sx-tabs button { flex: none; padding: 8px 15px; border-radius: 999px; font-weight: 650; font-size: 14px; color: var(--muted); background: var(--surface); }
 .sx-tabs button.on { background: var(--text); color: var(--bg); }

@@ -53,8 +53,10 @@ export const PERSONAS = {
   melomano: { name: 'Pura melomanía', text: v => `${n(v)} canciones y ninguna etiqueta que te encierre.` },
 };
 
-const DUR = 6500;                 // milisegundos por diapositiva (algunas duran más o menos)
 // Composición de cada diapositiva: varía con el estilo y la posición para que no se repita.
+const TAGS = { intro: 'Portada', minutes: 'Minutos', months: 'Mes a mes', compare: 'Comparación', record: 'Récord', clock: 'Tu momento', genres: 'Géneros', discover: 'Descubrimientos', sessions: 'Sesiones', radio: 'Radio', alltime: 'De siempre', creature: 'Criatura', persona: 'Perfil', final: 'Tu cromo' };
+const SOUND_ON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+const SOUND_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 const LAYS = ['left', 'center', 'low', 'high', 'right'];
 const FREE = new Set(['intro', 'record', 'persona', 'creature', 'alltime', 'minutes', 'compare', 'sessions']);   // las que admiten texto a la derecha
 const SCRAMBLE = new Set(['terminal', 'neon', 'chrome']);   // estilos cuyos números se «sortean» antes de fijarse
@@ -93,16 +95,16 @@ export function buildSlides(r, extra = {}, esc = s => s) {
   let c = 0;
   const kbig = (i, text, cls = '') => { c = 0; return `<p class="wr-big kin ${cls}" style="--i:${i}">${kin(text)}</p>`; };
   const S = [];
-  // ghost: la palabra que cruza el fondo de esa diapositiva; dur: cuánto dura
-  const add = (id, body, label, ghost = '', dur = DUR) => S.push({ id, body, label, ghost: String(ghost), dur });
+  // ghost: la palabra que cruza el fondo de ese cromo
+  const add = (id, body, label, ghost = '') => S.push({ id, body, label, ghost: String(ghost) });
 
   // 1. portada
   add('intro', `${k(0, r.year ? 'Fiora presenta' : 'Tu resumen de')}
     <h2 class="wr-title kin" style="--i:1">${(c = 0, kin(r.year ? P : MONTHS[+P.slice(5, 7) - 1]))}</h2>
     ${r.year ? t(2, 'Un año entero de música, en unas pocas pantallas.') : t(2, esc(P.slice(0, 4)))}
     ${r.running ? `<p class="wr-note" style="--i:3">${r.year ? 'El año' : 'El mes'} sigue en curso: los números cuentan hasta hoy.</p>` : ''}
-    <p class="wr-hint" style="--i:4">Toca a la derecha para avanzar</p>
-    ${ring(`FIORA · ${full.toUpperCase()} · TU RESUMEN · `)}`, `Portada: ${full}`, r.year ? P : MONTHS[+P.slice(5, 7) - 1], 5200);
+    <p class="wr-hint" style="--i:4">Desliza el cromo para ver el siguiente</p>
+    ${ring(`FIORA · ${full.toUpperCase()} · TU RESUMEN · `)}`, `Portada: ${full}`, r.year ? P : MONTHS[+P.slice(5, 7) - 1]);
 
   // 2. minutos
   const equiv = r.min >= 1440 ? `eso son <b>${dec(r.min / 1440)} días</b> enteros sin parar` : r.min >= 120 ? `eso son <b>${dec(r.min / 60)} horas</b> de música` : `en <b>${n(r.plays)}</b> ${r.plays === 1 ? 'canción' : 'canciones'}`;
@@ -110,7 +112,7 @@ export function buildSlides(r, extra = {}, esc = s => s) {
     ${big(1, count(r.min), 'wr-num')}<p class="wr-u" style="--i:2">minutos</p>${t(3, equiv)}
     ${r.year ? '' : `<div class="wr-cal" style="--i:4" aria-hidden="true">${calendar(r)}</div>`}
     ${t(5, `Con música <b>${n(r.days)}</b> de ${n(r.elapsed)} días${r.plays ? ` · <b>${n(r.plays)}</b> canciones` : ''}`)}`,
-  `${n(r.min)} minutos de música en ${n(r.days)} días`, 'minutos', 7000);
+  `${n(r.min)} minutos de música en ${n(r.days)} días`, 'minutos');
 
   // 3. el año mes a mes
   if (r.year && r.topIndex >= 0) {
@@ -207,7 +209,7 @@ export function buildSlides(r, extra = {}, esc = s => s) {
     add('creature', `${k(0, 'Tu criatura sonora')}
       <div class="wr-pet" data-pet style="--i:1;--oc:${esc(extra.creature.color || '#fff')}" role="img" aria-label="${esc(extra.creature.name)}"></div>
       ${kbig(2, extra.creature.name, 'wr-word')}${t(3, esc(extra.creature.sub || ''))}`,
-    `Tu criatura: ${extra.creature.name}`, extra.creature.name, 7600);
+    `Tu criatura: ${extra.creature.name}`, extra.creature.name);
   }
 
   // 13. perfil
@@ -215,11 +217,10 @@ export function buildSlides(r, extra = {}, esc = s => s) {
   add('persona', `${k(0, r.year ? 'Este año has sido' : 'Este mes has sido')}
     <div class="wr-burst" style="--i:1" aria-hidden="true"></div>
     ${kbig(2, per.name, 'wr-word wr-persona')}${t(3, esc(per.text(r.persona.v)))}`,
-  `Tu perfil: ${per.name}`, per.name, 7500);
+  `Tu perfil: ${per.name}`, per.name);
 
   // 14. final, para compartir
-  add('final', `<div class="wr-card" style="--i:0">
-      <p class="wr-card-h"><span>fiora</span><span>${esc(full)}</span></p>
+  add('final', `${k(0, full)}<div class="wr-card" style="--i:1">
       <p class="wr-card-big"><b>${n(r.min)}</b><small>minutos</small></p>
       <dl class="wr-card-grid">
         <div><dt>Días con música</dt><dd>${n(r.days)}</dd></div>
@@ -228,8 +229,8 @@ export function buildSlides(r, extra = {}, esc = s => s) {
         <div><dt>Día récord</dt><dd>${r.best ? esc(dayName(r.best.key)) : '—'}</dd></div>
       </dl>
       <p class="wr-card-p">${esc(per.name)}</p></div>
-    <div class="wr-actions" style="--i:1"><button class="wr-btn primary" data-ok>Guardar imagen</button><button class="wr-btn" data-wr-again>Ver otra vez</button></div>
-    <p class="wr-note" style="--i:2">La imagen se crea en este dispositivo; no se sube a ningún sitio.</p>
+    <div class="wr-actions" style="--i:2"><button class="wr-btn primary" data-ok title="Se crea en tu dispositivo; no se sube">Guardar imagen</button><button class="wr-btn" data-wr-again>Ver otra vez</button></div>
+    <p class="wr-note" style="--i:3">Se crea en tu dispositivo; no se sube.</p>
     ${ring(`${full.toUpperCase()} · HECHO CON FIORA · `, 'end')}`,
   `Resumen final de ${full}`, 'fiora');
   return S;
@@ -388,7 +389,8 @@ export async function openWrapped(ctx) {
   const dlg = document.createElement('dialog');
   dlg.className = 'wr recap';
   document.body.append(dlg);
-  let r, extra, slides, cur = 0, paused = reduce, timer = 0, raf = 0, startAt = 0, left = DUR, down = null, burstT = 0, closed = false;
+  let r, extra, slides, songs = null, cur = 0, raf = 0, burstT = 0, closed = false, opened = false, tune = 0;
+  const sound = { el: null, old: [], id: '', muted: false, hold: false, paused: false }, bad = new Set();
 
   // ------------------------------------------------ la criatura de verdad
   // La misma escena 3D de partículas del Perfil: en la diapositiva, una nube que se transforma en tu criatura.
@@ -452,81 +454,180 @@ export async function openWrapped(ctx) {
   const esc = ctx.esc;
 
   function render(period) {
-    dropPet(); r = ctx.recap(period); extra = ctx.extra(period); slides = buildSlides(r, extra, esc);
+    dropPet(); stopMusic();
+    r = ctx.recap(period); extra = ctx.extra(period); slides = buildSlides(r, extra, esc);
+    songs = ctx.songs ? ctx.songs(period, r) : null; assignSongs();
+    opened = false; cur = 0;
     const T = r.year ? GALA : themeFor(period), ti = r.year ? 12 : THEMES.indexOf(T);
-    dlg.dataset.theme = T.id; dlg.dataset.month = period; dlg.setAttribute('aria-label', `Resumen de ${periodName(period)}`);
+    dlg.dataset.theme = T.id; dlg.dataset.month = period; dlg.dataset.at = 'pack'; dlg.classList.remove('opened', 'end');
+    dlg.setAttribute('aria-label', `Resumen de ${periodName(period)}`);
     const years = ctx.periods.filter(p => p.length === 4), months = ctx.periods.filter(p => p.length === 7);
+    const N = slides.length, title = r.year ? `Tu ${period}` : MONTHS[+period.slice(5, 7) - 1];
     dlg.innerHTML = `<div class="wr-frame">
       <div class="wr-deco" aria-hidden="true">${'<i></i>'.repeat(8)}</div>
       <div class="wr-top">
-        <div class="wr-prog">${slides.map(() => '<span><b></b></span>').join('')}</div>
         <div class="wr-tools">
           <label class="wr-sel"><span class="wr-sr">Periodo</span><select data-recap-month aria-label="Periodo del resumen">
             ${years.length ? `<optgroup label="Años">${years.map(p => `<option value="${p}" ${p === period ? 'selected' : ''}>Año ${p}</option>`).join('')}</optgroup>` : ''}
             <optgroup label="Meses">${months.map(p => `<option value="${p}" ${p === period ? 'selected' : ''}>${esc(periodName(p))}</option>`).join('')}</optgroup></select></label>
           <span class="wr-style" title="Estilo de este resumen">${esc(T.name)}</span>
-          <button class="wr-ic" data-wr-pause aria-label="Pausar"></button>
+          ${ctx.audio && songs?.pool.length ? `<button class="wr-ic" data-wr-sound aria-pressed="true" aria-label="Quitar la música">${SOUND_ON}</button>` : ''}
           <button class="wr-ic" data-wr-close aria-label="Cerrar el resumen">✕</button>
         </div>
       </div>
-      <div class="wr-stage">${slides.map((s, i) => `<section class="wr-slide" data-slide="${s.id}" data-lay="${layoutFor(s.id, i, ti)}" aria-roledescription="diapositiva" aria-label="${i + 1} de ${slides.length}: ${esc(s.label)}" hidden>
-        ${s.ghost && !reduce ? `<div class="wr-ghost" aria-hidden="true"><p>${ghostRow(esc(s.ghost))}${ghostRow(esc(s.ghost))}</p><p>${ghostRow(esc(s.ghost))}${ghostRow(esc(s.ghost))}</p></div>` : ''}
-        <div class="wr-body">${s.body}</div></section>`).join('')}</div>
-      <div class="wr-wipe" aria-hidden="true"></div><div class="wr-fx" aria-hidden="true"></div>
-      <div class="wr-nav"><button class="wr-ic" data-wr-prev aria-label="Anterior">‹</button><span class="wr-count" aria-live="polite"></span><button class="wr-ic" data-wr-next aria-label="Siguiente">›</button></div>
+      <div class="wr-stage" data-stage>
+        <div class="wr-pack" data-pack role="group" aria-label="Sobre de cromos de ${esc(periodName(period))}">
+          <div class="wr-pack-in">
+            <div class="wr-pack-top" aria-hidden="true"><span class="wr-tear"></span><span class="wr-tear-hint">◀ ▶</span></div>
+            <div class="wr-pack-body">
+              <p class="wr-pack-brand">FIORA</p>
+              <p class="wr-pack-k">${r.year ? 'Colección del año' : 'Colección del mes'}</p>
+              <p class="wr-pack-title" style="--len:${Math.max(4, title.length)}">${esc(title)}</p>
+              <p class="wr-pack-y">${r.year ? '' : period.slice(0, 4)}</p>
+              <p class="wr-pack-n">${N} cromos${songs?.pool.length ? ' · con música' : ''}</p>
+              <span class="wr-pack-seal" aria-hidden="true">✦</span>
+            </div>
+          </div>
+          <p class="wr-pack-hint" aria-hidden="true">Desliza el dedo por la tira de arriba para abrir el sobre</p>
+          <button class="wr-btn primary wr-pack-open" data-pack-open>Abrir el sobre</button>
+        </div>
+        <div class="wr-deck" hidden>${slides.map((s, i) => `<section class="wr-slide" data-slide="${s.id}" data-lay="${layoutFor(s.id, i, ti)}" data-pos="far" style="--k:${i}" aria-roledescription="cromo" aria-label="Cromo ${i + 1} de ${N}: ${esc(s.label)}" hidden>
+          ${s.ghost && !reduce ? `<div class="wr-ghost" aria-hidden="true"><p>${ghostRow(esc(s.ghost))}${ghostRow(esc(s.ghost))}</p><p>${ghostRow(esc(s.ghost))}${ghostRow(esc(s.ghost))}</p></div>` : ''}
+          <header class="wr-chead" aria-hidden="true"><span>Nº ${String(i + 1).padStart(2, '0')} · ${esc(TAGS[s.id] || '')}</span><span>FIORA</span></header>
+          <div class="wr-body">${s.body}</div>
+          ${songHtml(s, i)}</section>`).join('')}</div>
+      </div>
+      <div class="wr-fx" aria-hidden="true"></div>
+      <div class="wr-nav"><button class="wr-ic" data-wr-prev aria-label="Cromo anterior">‹</button><span class="wr-count" aria-live="polite"></span><button class="wr-ic" data-wr-next aria-label="Cromo siguiente">›</button></div>
     </div>`;
     // tamaño de los textos grandes según la palabra más larga (para que quepan sin cortarse)
     for (const el of $$('.wr-title, .wr-big')) el.style.setProperty('--len', Math.max(3, ...(el.querySelector('.wr-sr') || el).textContent.trim().split(/\s+/).map(w => w.length)));
     // el sello giratorio va fuera del bloque de texto (que en algunos estilos está girado o es de cristal)
     for (const rg of $$('.wr-body > .wr-ring')) rg.parentElement.before(rg);
-    cur = -1; show(0); wipe();
+    $('.wr-count').textContent = 'Sobre cerrado';
   }
 
-  function setPaused(p) {
-    paused = p; dlg.classList.toggle('paused', p);
-    const b = $('[data-wr-pause]'); if (b) { b.textContent = p ? '▶' : '❚❚'; b.setAttribute('aria-label', p ? 'Seguir' : 'Pausar'); }
-    clearTimeout(timer);
-    if (p) left = Math.max(0, left - (performance.now() - startAt));
-    else arm();
+  // ------------------------------------------------------------ música
+  // Cada cromo trae una canción de tu biblioteca (con el motivo a la vista). Suena un fragmento en un
+  // elemento de audio propio: no toca la cola ni cuenta como escucha. Lo que sonaba se pausa y vuelve al cerrar.
+  function assignSongs() {
+    const pool = (songs?.pool || []).filter(x => !bad.has(x.id)), used = new Set();
+    let k = 0;
+    for (const s of slides) {
+      let pick = songs?.special[s.id];
+      if (pick && (used.has(pick.id) || bad.has(pick.id))) pick = null;
+      for (let tries = 0; !pick && pool.length && tries < pool.length * 2; tries++, k++) {
+        const c = pool[k % pool.length];
+        if (!used.has(c.id) || used.size >= pool.length) pick = c;
+      }
+      s.song = pick || null;
+      if (pick) used.add(pick.id);
+    }
   }
-  function arm() {
-    clearTimeout(timer); startAt = performance.now();
-    if (paused || cur === slides.length - 1) return;
-    timer = setTimeout(() => show(cur + 1), left);
+  function songHtml(s, i) {
+    const so = s.song;
+    if (!so) return `<footer class="wr-tune none" data-song><span class="wr-tune-t"><small>Cromo ${i + 1} de ${slides.length}</small></span></footer>`;
+    return `<footer class="wr-tune" data-song data-track="${esc(so.id)}"><span class="wr-eq" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="wr-tune-t"><b>${esc(so.title)}</b><small>${esc([so.artist, so.why].filter(Boolean).join(' · '))}</small></span></footer>`;
   }
-  /** Destello o barrido propio del estilo entre diapositivas. */
-  function wipe() {
-    if (reduce) return;
-    const T = r.year ? GALA : themeFor(r.period);
-    dlg.style.setProperty('--wwc', [T.a, T.b, T.c][Math.max(0, cur) % 3]);
-    dlg.classList.remove('go'); void dlg.offsetWidth; dlg.classList.add('go');
+  const fadeVol = (el, to, ms) => new Promise(done => {
+    const from = el.volume, t0 = performance.now();
+    const step = () => {
+      const p = Math.min(1, (performance.now() - t0) / ms);
+      try { el.volume = Math.max(0, Math.min(1, from + (to - from) * p)); } catch { /* sin control de volumen */ }
+      if (p < 1 && !el.dataset.dead) requestAnimationFrame(step); else done();
+    };
+    step();
+  });
+  const release = el => { if (!el) return; el.dataset.dead = '1'; el.pause(); const src = el.src; el.removeAttribute('src'); el.load(); if (src.startsWith('blob:')) URL.revokeObjectURL(src); };
+  function stopMusic() { tune++; for (const el of [sound.el, ...sound.old]) release(el); sound.el = null; sound.old = []; sound.id = ''; markPlaying(); }
+  function markPlaying() {
+    for (const f of $$('.wr-tune')) f.classList.toggle('playing', !!sound.id && f.dataset.track === sound.id && !sound.muted && !sound.hold);
+    dlg.dataset.song = sound.id && !sound.muted && !sound.hold ? sound.id : '';
   }
+  async function playFor(i) {
+    const s = slides[i];
+    if (!ctx.audio || !opened || closed || sound.muted || sound.hold) return markPlaying();
+    if (!s?.song) return markPlaying();
+    if (sound.id === s.song.id && sound.el) { if (sound.el.paused) sound.el.play().catch(() => {}); return markPlaying(); }
+    const my = ++tune, so = s.song;
+    let src;
+    try { src = await ctx.audio.src(so.t); } catch { return replaceSong(i, so); }
+    if (my !== tune || closed) { if (src?.startsWith('blob:')) URL.revokeObjectURL(src); return; }
+    if (!sound.paused && ctx.audio.playing()) { sound.paused = true; ctx.audio.pause(); }   // lo que sonaba en Fiora
+    const el = new Audio();
+    el.preload = 'auto'; el.loop = true; el.volume = 0;
+    el.addEventListener('loadedmetadata', () => { try { if (el.duration > 20) el.currentTime = Math.min(el.duration * 0.3, 60); } catch { /* sin búsqueda */ } }, { once: true });
+    el.src = src;
+    try { await el.play(); } catch (e) { release(el); if (e?.name === 'NotAllowedError') return markPlaying(); return replaceSong(i, so); }
+    if (my !== tune || closed) return release(el);
+    const prev = sound.el;
+    sound.el = el; sound.id = so.id; markPlaying();
+    if (prev) { sound.old.push(prev); fadeVol(prev, 0, 600).then(() => { release(prev); sound.old = sound.old.filter(x => x !== prev); }); }
+    fadeVol(el, Math.max(0.05, (ctx.audio.volume?.() ?? 1) * 0.9), 700);
+  }
+  /** La canción no tiene audio en este dispositivo: se cambia por otra de la lista y se vuelve a intentar. */
+  function replaceSong(i, so) {
+    bad.add(so.id); assignSongs();
+    $$('.wr-slide').forEach((sec, j) => { const f = sec.querySelector('[data-song]'); if (f) f.outerHTML = songHtml(slides[j], j); });
+    if (slides[i]?.song && bad.size < 12) playFor(i); else markPlaying();
+  }
+  function setMuted(m) {
+    sound.muted = m;
+    const b = $('[data-wr-sound]');
+    if (b) { b.innerHTML = m ? SOUND_OFF : SOUND_ON; b.setAttribute('aria-pressed', String(!m)); b.setAttribute('aria-label', m ? 'Poner la música' : 'Quitar la música'); }
+    if (m) { sound.el?.pause(); markPlaying(); } else playFor(cur);
+  }
+
+  // ------------------------------------------------------------ el sobre
+  function openPack() {
+    if (opened || closed) return;
+    opened = true;
+    const pack = $('[data-pack]'), deck = $('.wr-deck');
+    dlg.classList.add('opened');
+    deck.hidden = false;
+    if (reduce) pack.hidden = true;
+    else {
+      pack.classList.add('torn');
+      burst(pack.querySelector('.wr-pack-top'), 46, true);
+      deck.classList.add('deal');
+      setTimeout(() => { pack.hidden = true; deck.classList.remove('deal'); }, 1100);
+    }
+    show(0);
+    $('[data-wr-next]')?.focus({ preventScroll: true });
+  }
+
+  // ------------------------------------------------------------ el mazo
+  /** Coloca los cromos: el actual delante, los siguientes apilados detrás y los ya vistos fuera, a la izquierda. */
   function show(i) {
+    if (!opened) return;
     i = Math.max(0, Math.min(slides.length - 1, i));
-    const secs = $$('.wr-slide'), prev = cur, moving = prev >= 0 && prev !== i && !reduce;
-    dlg.classList.toggle('back', i < prev);
+    const secs = $$('.wr-slide'), changed = i !== cur || !secs[i].classList.contains('on');
     secs.forEach((s, j) => {
-      if (j === i) { s.hidden = false; s.classList.remove('out'); s.classList.add('on'); s.classList.toggle('enter', moving); }
-      else if (moving && j === prev) {
-        // la que se va se queda un momento para su animación de salida
-        s.classList.remove('on', 'enter'); s.classList.add('out');
-        setTimeout(() => { if (!s.classList.contains('on')) { s.classList.remove('out'); s.hidden = true; } }, 650);
-      } else if (!s.classList.contains('out')) { s.hidden = true; s.classList.remove('on', 'enter'); }
+      const d = j - i;
+      s.dataset.pos = d === 0 ? 'on' : d > 0 ? (d <= 3 ? `n${d}` : 'far') : (d >= -2 ? `p${-d}` : 'far');
+      s.hidden = d > 3 || d < -2;
+      s.inert = d !== 0;
+      s.style.removeProperty('--dx'); s.style.removeProperty('--rot');
+      if (d !== 0) s.classList.remove('on');
     });
-    if (moving) wipe();
-    clearTimeout(burstT); for (const x of dlg.querySelectorAll('.wr-fx .wr-pop')) x.remove();
-    $$('.wr-prog span').forEach((s, j) => { s.className = j < i ? 'done' : ''; if (j === i) { void s.offsetWidth; s.className = 'cur'; } });
+    cur = i;
     dlg.style.setProperty('--s', i); dlg.style.setProperty('--sn', i + 1); dlg.dataset.at = slides[i].id;
-    const bar = $$('.wr-prog span')[i]; bar?.style.setProperty('--dur', `${slides[i].dur}ms`);
     $('.wr-count').textContent = `${i + 1} / ${slides.length}`;
-    cur = i; left = slides[i].dur; fit(secs[i]); countUp(secs[i]); arm();
+    dlg.classList.toggle('end', i === slides.length - 1);
+    $('[data-wr-prev]').disabled = i === 0; $('[data-wr-next]').disabled = i === slides.length - 1;
+    playFor(i);
+    if (!changed) return;
+    const sec = secs[i];
+    sec.classList.remove('on'); void sec.offsetWidth; sec.classList.add('on');
+    clearTimeout(burstT); for (const x of dlg.querySelectorAll('.wr-fx .wr-pop')) x.remove();
+    fit(sec); countUp(sec);
     const id = slides[i].id;
-    if (id === 'persona') burstT = setTimeout(() => burst(secs[i].querySelector('.wr-persona'), 46, true), 650);
-    else if (id === 'final') burstT = setTimeout(() => burst(secs[i].querySelector('.wr-card-big'), 60, true), 350);
-    else if (id === 'record') burstT = setTimeout(() => burst(secs[i].querySelector('.wr-stamp') || secs[i].querySelector('.wr-big'), 24), 1500);
-    else if (id === 'intro') burstT = setTimeout(() => burst(secs[i].querySelector('.wr-title'), 30), 900);
-    if (id === 'creature') showPet(secs[i]);
-    if (cur === slides.length - 1) dlg.classList.add('end'); else dlg.classList.remove('end');
+    if (id === 'persona') burstT = setTimeout(() => burst(sec.querySelector('.wr-persona'), 46, true), 650);
+    else if (id === 'final') burstT = setTimeout(() => burst(sec.querySelector('.wr-card-big'), 60, true), 350);
+    else if (id === 'record') burstT = setTimeout(() => burst(sec.querySelector('.wr-stamp') || sec.querySelector('.wr-big'), 24), 1500);
+    else if (id === 'intro') burstT = setTimeout(() => burst(sec.querySelector('.wr-title'), 30), 900);
+    if (id === 'creature') showPet(sec);
   }
   /** Reduce los textos grandes hasta que ninguna palabra se salga (cada letra del sistema mide distinto). */
   function fit(sec) {
@@ -536,6 +637,16 @@ export async function openWrapped(ctx) {
       const room = () => el.parentElement.clientWidth;
       for (let k = 0, size = parseFloat(getComputedStyle(el).fontSize); k < 14 && el.scrollWidth > room() + 1; k++) { size *= 0.92; el.style.fontSize = `${size}px`; }
     }
+    fitH(sec);
+  }
+  /** Si el contenido no cabe en el alto del cromo (sin pisar la canción), se reduce entero. */
+  function fitH(sec) {
+    const body = sec.querySelector('.wr-body');
+    if (!body) return;
+    body.style.zoom = '';
+    const cs = getComputedStyle(sec), room = sec.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const h = body.scrollHeight;
+    if (h > room + 1) body.style.zoom = String(Math.max(0.62, room / h).toFixed(3));
   }
   function countUp(sec) {
     cancelAnimationFrame(raf);
@@ -553,6 +664,7 @@ export async function openWrapped(ctx) {
       if (p < 1) { raf = requestAnimationFrame(step); return; }
       // golpe final y chispas desde el número grande
       els.forEach((el, k) => { const box = el.closest('.wr-num, .wr-trio div, .wr-stamp'); if (box) setTimeout(() => box.classList.add('hit'), k * 120); });
+      fitH(sec);    // con la cifra final el bloque puede ocupar más
       const main = sec.querySelector('.wr-num');
       if (main) burst(main, 34);
     };
@@ -576,24 +688,31 @@ export async function openWrapped(ctx) {
   }
 
   function close() {
-    if (closed) return; closed = true;
-    clearTimeout(timer); clearTimeout(burstT); cancelAnimationFrame(raf); dropPet();
-    removeEventListener('popstate', onPop); document.removeEventListener('keydown', onKey);
-    if (dlg.open) dlg.close();
-    dlg.remove();
+    if (closed) return;
+    shut();
     if (history.state?.wrapped) history.back();
   }
-  const onPop = () => { if (!closed) { closed = true; clearTimeout(timer); cancelAnimationFrame(raf); dropPet(); removeEventListener('popstate', onPop); document.removeEventListener('keydown', onKey); if (dlg.open) dlg.close(); dlg.remove(); } };
+  /** Cierra sin tocar el historial (lo usa también el botón atrás). Lo que sonaba en Fiora vuelve a sonar. */
+  function shut() {
+    closed = true;
+    clearTimeout(burstT); cancelAnimationFrame(raf); dropPet(); stopMusic();
+    if (sound.paused) ctx.audio?.resume();
+    removeEventListener('popstate', onPop); document.removeEventListener('keydown', onKey); document.removeEventListener('visibilitychange', onVis);
+    if (dlg.open) dlg.close();
+    dlg.remove();
+  }
+  const onPop = () => { if (!closed) shut(); };
 
   dlg.addEventListener('cancel', e => { e.preventDefault(); close(); });
   dlg.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.matches('[data-wr-close]')) return close();
-    if (b.matches('[data-wr-pause]')) return setPaused(!paused);
+    if (b.matches('[data-wr-sound]')) return setMuted(!sound.muted);
+    if (b.matches('[data-pack-open]')) return openPack();
     if (b.matches('[data-wr-prev]')) return show(cur - 1);
     if (b.matches('[data-wr-next]')) return show(cur + 1);
-    if (b.matches('[data-wr-again]')) { if (!reduce) setPaused(false); return show(0); }
+    if (b.matches('[data-wr-again]')) return show(0);
     if (b.matches('[data-ok]')) {
       b.disabled = true;
       const label = b.textContent;
@@ -605,28 +724,62 @@ export async function openWrapped(ctx) {
       } finally { b.disabled = false; setTimeout(() => { if (b.isConnected) b.textContent = label; }, 2500); }
     }
   });
-  dlg.addEventListener('change', e => { if (e.target.matches('[data-recap-month]')) { render(e.target.value); if (!reduce) setPaused(false); $('[data-recap-month]')?.focus(); } });
-  // tocar: a la izquierda vuelve, a la derecha avanza; mantener pulsado pausa
+  dlg.addEventListener('change', e => { if (e.target.matches('[data-recap-month]')) { render(e.target.value); $('[data-recap-month]')?.focus(); } });
+
+  // Arrastrar: en el sobre, por la tira de arriba (o por cualquier sitio) para rasgarlo; en el mazo, el cromo
+  // de delante sigue al dedo: hacia la izquierda pasa al siguiente y hacia la derecha recupera el anterior.
+  let drag = null;
+  const W = () => $('.wr-slide[data-pos="on"]')?.getBoundingClientRect().width || 300;
   dlg.addEventListener('pointerdown', e => {
-    if (e.target.closest('button, select, label, a, .wr-top, .wr-nav')) return;
-    down = { x: e.clientX, t: performance.now(), was: paused };
-    if (!paused) setPaused(true);
+    if (e.button > 0 || e.target.closest('button, select, label, a, .wr-top, .wr-nav')) return;
+    const pack = e.target.closest('[data-pack]');
+    if (!opened && pack) { drag = { kind: 'pack', x: e.clientX, w: pack.getBoundingClientRect().width, p: 0 }; pack.classList.add('pull'); }
+    else if (opened && e.target.closest('[data-stage]')) drag = { kind: 'card', x: e.clientX, y: e.clientY, t: performance.now(), dx: 0, axis: '' };
+    else return;
+    try { dlg.setPointerCapture(e.pointerId); } catch { /* sin captura */ }
   });
-  dlg.addEventListener('pointerup', e => {
-    if (!down) return;
-    const d = down; down = null;
-    const held = performance.now() - d.t;
-    if (!d.was) setPaused(false);
-    if (held > 350 || e.target.closest('button, select, label, a')) return;
-    const box = $('.wr-frame').getBoundingClientRect();
-    if (!reduce) {
-      const tap = document.createElement('i'); tap.className = 'wr-tap';
-      tap.style.left = `${e.clientX - box.left}px`; tap.style.top = `${e.clientY - box.top}px`;
-      $('.wr-fx')?.append(tap); setTimeout(() => tap.remove(), 600);
+  dlg.addEventListener('pointermove', e => {
+    if (!drag) return;
+    if (drag.kind === 'pack') {
+      drag.p = Math.max(0, Math.min(1, Math.abs(e.clientX - drag.x) / (drag.w * 0.7)));
+      $('[data-pack]')?.style.setProperty('--p', drag.p.toFixed(3));
+      if (drag.p >= 1) { drag = null; openPack(); }
+      return;
     }
-    show((e.clientX - box.left) < box.width * 0.3 ? cur - 1 : cur + 1);
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.axis) { if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) drag.axis = 'x'; else if (Math.abs(dy) > 12) drag.axis = 'y'; else return; }
+    if (drag.axis !== 'x') return;
+    drag.dx = dx;
+    const back = dx > 0 && cur > 0, edge = (dx < 0 && cur === slides.length - 1) || (dx > 0 && cur === 0);
+    const card = back ? $('.wr-slide[data-pos="p1"]') : $('.wr-slide[data-pos="on"]');
+    if (!card) return;
+    if (drag.card && drag.card !== card) { drag.card.classList.remove('drag'); drag.card.style.removeProperty('--dx'); drag.card.style.removeProperty('--rot'); }
+    drag.card = card; card.classList.add('drag');
+    const move = edge ? dx * 0.25 : dx * (back ? 1.35 : 1);
+    card.style.setProperty('--dx', `${move.toFixed(1)}px`);
+    card.style.setProperty('--rot', `${(move / W() * 14).toFixed(2)}deg`);
+    dlg.style.setProperty('--pull', Math.min(1, Math.abs(dx) / W()).toFixed(3));
   });
-  // los adornos se mueven un poco con el dedo o el ratón (profundidad)
+  const endDrag = e => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (d.kind === 'pack') {
+      const pack = $('[data-pack]');
+      pack?.classList.remove('pull');
+      if (d.p >= 0.55) openPack(); else pack?.style.setProperty('--p', 0);
+      return;
+    }
+    dlg.style.removeProperty('--pull');
+    d.card?.classList.remove('drag');
+    if (d.axis !== 'x' || e.type === 'pointercancel') { show(cur); return; }
+    const v = d.dx / Math.max(1, performance.now() - d.t), far = Math.abs(d.dx) > W() * 0.28 || Math.abs(v) > 0.6;
+    if (far && d.dx < 0 && cur < slides.length - 1) show(cur + 1);
+    else if (far && d.dx > 0 && cur > 0) show(cur - 1);
+    else show(cur);
+  };
+  dlg.addEventListener('pointerup', endDrag);
+  dlg.addEventListener('pointercancel', endDrag);
+  // brillo holográfico y adornos que siguen al dedo o al ratón
   let pr = 0;
   dlg.addEventListener('pointermove', e => {
     if (reduce || pr) return;
@@ -637,20 +790,20 @@ export async function openWrapped(ctx) {
       f.style.setProperty('--py', (((e.clientY - b.top) / b.height) * 2 - 1).toFixed(3));
     });
   });
-  dlg.addEventListener('pointercancel', () => { if (down && !down.was) setPaused(false); down = null; });
   const onKey = e => {
     if (closed) return document.removeEventListener('keydown', onKey);
     if (!dlg.open || e.target.matches?.('select')) return;
-    if (e.key === 'ArrowRight') { e.preventDefault(); show(cur + 1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); show(cur - 1); } else if (e.key === ' ' && !e.target.closest?.('button')) { e.preventDefault(); setPaused(!paused); }
+    if (!opened && (e.key === 'Enter' || e.key === ' ') && !e.target.closest?.('button')) { e.preventDefault(); return openPack(); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); show(cur + 1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); show(cur - 1); }
   };
   // en el documento: al cambiar de periodo se rehace el contenido y el foco puede quedar fuera del diálogo
   document.addEventListener('keydown', onKey);
-  document.addEventListener('visibilitychange', function vis() { if (closed) return document.removeEventListener('visibilitychange', vis); if (document.hidden && !paused) setPaused(true); });
+  const onVis = () => { sound.hold = document.hidden; if (document.hidden) { sound.el?.pause(); markPlaying(); } else playFor(cur); };
+  document.addEventListener('visibilitychange', onVis);
 
   render(ctx.period && ctx.periods.includes(ctx.period) ? ctx.period : ctx.periods.find(p => p.length === 7) || ctx.periods[0]);
-  setPaused(reduce);
   dlg.showModal();
-  $('[data-wr-next]')?.focus({ preventScroll: true });
+  $('[data-pack-open]')?.focus({ preventScroll: true });
   history.pushState({ wrapped: true }, '');
   addEventListener('popstate', onPop);
   return dlg;

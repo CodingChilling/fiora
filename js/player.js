@@ -246,6 +246,9 @@ async function resolveSrc(t) {
   throw new Error('Esta canción no está disponible en este dispositivo');
 }
 
+/** Dirección del audio de una canción de la biblioteca, para un fragmento fuera de la cola (los resúmenes). No cuenta escuchas. */
+export const previewSrc = t => (t && !t.radio ? resolveSrc(t) : Promise.reject(new Error('Sin audio')));
+
 /**
  * Segundos que se solapará la canción nueva con la que suena (0: cambio normal).
  *   · opts.cross — mezcla cruzada automática al final de una canción.
