@@ -306,15 +306,22 @@ const MIXES = {
 };
 const MOOD_HUE = m => (MOODS.indexOf(m) * 47 + 200) % 360;
 const HOOP = '<img class="hoop" src="img/bastidor.svg" alt="" width="236" height="236" decoding="async">';
-// Estilo de la app: «ciruela» (por defecto) o «herbario». js/look.js lo pone en <html data-look> antes de
-// pintar, a partir de la copia de este dispositivo; los ajustes (y la cuenta) guardan la elección.
-const LOOKS = [['ciruela', 'Ciruela', 'Bordado sobre lino color ciruela'], ['herbario', 'Herbario', 'Papel, tinta de máquina de escribir y flores prensadas']];
-const look = () => (document.documentElement.dataset.look === 'herbario' ? 'herbario' : 'ciruela');
+// Estilo de la app. «ciruela» es el de siempre (sin atributo); los demás se ponen en <html data-look>.
+// js/look.js lo aplica antes de pintar a partir de la copia de este dispositivo; los ajustes (y la cuenta)
+// guardan la elección. Cada estilo tiene su hoja en css/ y su color para la barra del navegador.
+const LOOKS = [
+  ['ciruela', 'Ciruela', 'Bordado sobre lino color ciruela'],
+  ['herbario', 'Herbario', 'Papel, tinta de máquina de escribir y flores prensadas'],
+  ['acuarela', 'Acuarela', 'Manchas de color pastel y letra a mano'],
+  ['invernadero', 'Invernadero', 'Verde de noche, luz de lámpara y helechos'],
+];
+const LOOK_COLOR = { herbario: '#e9dcc3', acuarela: '#fff8f2', invernadero: '#13201a' };
+const look = () => (LOOK_COLOR[document.documentElement.dataset.look] ? document.documentElement.dataset.look : 'ciruela');
 function applyLook(l) {
-  const herb = l === 'herbario';
-  if (herb) document.documentElement.dataset.look = 'herbario'; else delete document.documentElement.dataset.look;
-  try { localStorage.setItem('fiora-look', herb ? 'herbario' : 'ciruela'); } catch { /* sin almacenamiento: solo esta sesión */ }
-  $$('meta[name="theme-color"]').forEach(m => { m.content = herb ? '#e9dcc3' : m.media.includes('dark') ? '#1a1320' : '#f6f0f3'; });
+  const alt = LOOK_COLOR[l] ? l : '';
+  if (alt) document.documentElement.dataset.look = alt; else delete document.documentElement.dataset.look;
+  try { localStorage.setItem('fiora-look', alt || 'ciruela'); } catch { /* sin almacenamiento: solo esta sesión */ }
+  $$('meta[name="theme-color"]').forEach(m => { m.content = alt ? LOOK_COLOR[alt] : m.media.includes('dark') ? '#1a1320' : '#f6f0f3'; });
 }
 on('look-changed', () => { applyLook(S.settings.look); refresh(); });
 document.addEventListener('change', async e => {
@@ -323,29 +330,53 @@ document.addEventListener('change', async e => {
   applyLook(S.settings.look); refresh();
   await saveKV('settings', false); emit('dirty');
 });
-const FLOR = '<img class="flor" src="img/herbario-flor.svg" alt="" width="96" height="128" decoding="async">';
-// Cabecera del Inicio en el Herbario: el «tomo» es el mes en números romanos, y al lado la fecha y la hora.
+// Cabecera del Herbario: el «tomo» es el mes en números romanos, y al lado la fecha y la hora.
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 const fecha = (d = new Date()) => `${d.getDate()} · ${d.toLocaleDateString('es', { month: 'short' }).replace('.', '')}<br>${d.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}`;
 setInterval(() => { const f = $('.fecha'); if (f) f.innerHTML = fecha(); }, 30000);
 // En el móvil no hay barra lateral: el logo (el retal del icono) encabeza el Inicio.
 const BRAND_M = '<div class="brand-m"><img src="icons/icon.svg" alt="" width="30" height="30"><span>Fiora</span></div>';
+const flor = (l, w, h) => `<img class="flor" src="img/${l}-flor.svg" alt="" width="${w}" height="${h}" decoding="async">`;
+// Lo que cambia en el Inicio de cada estilo alternativo: cabecera, textos de las mezclas y su ilustración.
+// part: 0 madrugada, 1 mañana, 2 tarde, 3 noche (como daypart()).
+const HOME_ALT = {
+  herbario: {
+    head: hello => `<div><small class="tomo">Colección personal · Tomo ${ROMAN[new Date().getMonth()]}</small><h1>${hello}</h1></div><span class="fecha">${fecha()}</span>`,
+    art: () => flor('herbario', 96, 128), kind: 'Nº 01 — hecha para ti', play: n => plural(n, 'canción', 'canciones'),
+    sub: { diaria: 'Música cotidiana, var. olvidada', redescubre: 'Hace tiempo', top: 'Lo de siempre', recientes: 'Lo último', momento: 'A estas horas' },
+    fav: ['Te gustan', n => plural(n, 'ejemplar', 'ejemplares')],
+  },
+  acuarela: {
+    head: (hello, part) => `<div><small class="hola">hola de nuevo,</small><h1>${hello}</h1><p class="hoy">${['¿Algo tranquilo para trasnochar?', '¿Empezamos con algo suave?', 'Hoy apetece algo suave, ¿no?', '¿Algo tranquilo para cerrar el día?'][part]}</p></div>`,
+    art: () => flor('acuarela', 92, 92), kind: 'para ti, hoy', play: () => 'Escuchar',
+    sub: { redescubre: 'Hace tiempo', top: 'Lo de siempre', recientes: 'Lo último', momento: 'A estas horas' },
+    fav: ['Te gustan', n => plural(n, 'canción', 'canciones')],
+  },
+  invernadero: {
+    head: (hello, part) => `<div><small class="lampara">${['La lámpara está encendida', 'Entra el sol por el cristal', 'Luz de tarde entre las hojas', 'La lámpara está encendida'][part]}</small>
+      <h1>${hello},<br><i>${['quédate un rato', 'empieza despacio', 'tómate un respiro', 'quédate un rato'][part]}</i></h1></div>`,
+    art: () => flor('invernadero', 104, 104), kind: 'Hecha para ti', play: () => '',
+    sub: { diaria: 'Tus habituales y algo olvidado', redescubre: 'Hace tiempo', top: 'Lo de siempre', recientes: 'Lo último', momento: `Tus ${new Date().getHours()}:00` },
+    fav: ['Canciones que te gustan', n => String(n)],
+  },
+};
 function homeHead(hello) {
-  if (look() !== 'herbario') return `<div class="head">${BRAND_M}<h1>${hello}</h1></div>`;
-  return `<div class="head home-head"><div><small class="tomo">Colección personal · Tomo ${ROMAN[new Date().getMonth()]}</small><h1>${hello}</h1></div><span class="fecha">${fecha()}</span></div>`;
+  const alt = HOME_ALT[look()];
+  if (!alt) return `<div class="head">${BRAND_M}<h1>${hello}</h1></div>`;
+  return `<div class="head home-head">${alt.head(hello, daypart())}</div>`;
 }
-// Mezclas del Inicio en el Herbario: la diaria como una ficha con una flor prensada y las demás como fichas numeradas.
-const HERB_SUB = { diaria: 'Música cotidiana, var. olvidada', redescubre: 'Hace tiempo', top: 'Lo de siempre', recientes: 'Lo último', momento: 'A estas horas' };
-function homeHerbario() {
-  const d = MIXES.diaria, n = d.get().length;
+// Mezclas del Inicio en los estilos alternativos: la diaria destacada con su ilustración y las demás como
+// fichas. El marcado es el mismo en todos (número, icono, título y resumen); cada hoja muestra lo suyo.
+function homeAlt() {
+  const alt = HOME_ALT[look()], d = MIXES.diaria, n = d.get().length;
   const mixes = Object.entries(MIXES).filter(([id, m]) => id !== 'diaria' && (!m.hideEmpty || m.get().length));
   const favs = allTracks().filter(t => isFav(t.id)).length;
-  const cards = [['#/favoritos', 'favoritos', 'Te gustan', plural(favs, 'ejemplar', 'ejemplares'), 'Canciones que te gustan'],
-    ...mixes.map(([id, m]) => [`#/mix/${id}`, id, m.title, HERB_SUB[id] || '', m.sub])];
+  const cards = [['#/favoritos', 'favoritos', 'heart', alt.fav[0], alt.fav[1](favs), 'Canciones que te gustan'],
+    ...mixes.map(([id, m]) => [`#/mix/${id}`, id, m.icon, m.title, alt.sub[id] || '', m.sub])];
   const no = i => `Nº ${String(i).padStart(2, '0')}`;
-  return `<a class="mix feature" href="#/mix/diaria">${FLOR}<span class="feat-text"><span class="kind">${no(1)} — hecha para ti</span><b>${d.title}</b><small>${HERB_SUB.diaria}</small>
-      <span class="feat-play"><span class="pc">${icon('play')}</span>${plural(n, 'canción', 'canciones')}</span></span></a>
-    <div class="fichas">${cards.map(([href, id, title, sub, tip], i) => `<a class="ficha" href="${href}" data-mix="${id}" title="${tip}"><span class="no">${no(i + 2)}</span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</a>`).join('')}</div>`;
+  return `<a class="mix feature" href="#/mix/diaria">${alt.art()}<span class="feat-text"><span class="kind">${alt.kind}</span><b>${d.title}</b><small>${alt.sub.diaria || d.sub}</small>
+      <span class="feat-play"><span class="pc">${icon('play')}</span>${alt.play(n)}</span></span></a>
+    <div class="fichas">${cards.map(([href, id, ic, title, sub, tip], i) => `<a class="ficha" href="${href}" data-mix="${id}" title="${tip}"><span class="no">${no(i + 2)}</span><span class="fi">${icon(ic)}</span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</a>`).join('')}</div>`;
 }
 function viewHome() {
   const h = new Date().getHours();
@@ -358,9 +389,8 @@ function viewHome() {
   const recent = allTracks().filter(t => S.stats[t.id]?.last).sort((a, b) => S.stats[b.id].last - S.stats[a.id].last).slice(0, 6);
   const newest = albums().sort((a, b) => b.addedAt - a.addedAt).slice(0, 12);
   const topMoods = recs.tagCounts().moods.filter(([, n]) => n >= 3).slice(0, 6);
-  const herb = look() === 'herbario';
   show(`${homeHead(hello)}
-    ${herb ? homeHerbario() : (() => {
+    ${HOME_ALT[look()] ? homeAlt() : (() => {
       // La Mezcla diaria va delante, en su bastidor bordado; el resto de mezclas, en una fila de retales.
       const mixes = Object.entries(MIXES).filter(([, m]) => !m.hideEmpty || m.get().length);
       const d = MIXES.diaria;
@@ -379,7 +409,7 @@ function viewMix(id) {
   const m = MIXES[id];
   if (!m) return viewHome();
   const tracks = m.get();
-  show(`<div class="hero">${id === 'diaria' ? (look() === 'herbario' ? FLOR : HOOP) : `<span class="cover" style="--hue:${m.hue}"><i>${icon(m.icon)}</i></span>`}
+  show(`<div class="hero">${id === 'diaria' ? (HOME_ALT[look()]?.art() || HOOP) : `<span class="cover" style="--hue:${m.hue}"><i>${icon(m.icon)}</i></span>`}
       <div class="info"><div class="kind">Hecha para ti</div><h1>${m.title}</h1><p>${m.sub} · ${plural(tracks.length, 'canción', 'canciones')}</p>${playButtons(tracks)}</div></div>
     ${tracks.length ? rows(tracks) : empty('spark', 'Aún no hay nada aquí', 'Escucha música durante unos días y esta lista se irá llenando.')}`);
 }
@@ -1164,10 +1194,10 @@ async function viewSettings(sec) {
   const body = {
     cuenta: () => P_('', accountPanel),
     nube: () => cloudPanel,
-    estilo: () => P_('', `<p>Elige cómo se ve Fiora. Las dos versiones tienen las mismas funciones; solo cambian los colores, la letra y los adornos. Si has iniciado sesión, el estilo se aplica también en tus otros dispositivos.</p>
+    estilo: () => P_('', `<p>Elige cómo se ve Fiora. Todos los estilos tienen las mismas funciones; solo cambian los colores, la letra y los adornos. Si has iniciado sesión, el estilo se aplica también en tus otros dispositivos.</p>
       <div class="looks" role="radiogroup" aria-label="Estilo de la app">${LOOKS.map(([id, name, desc]) => `<label class="look-opt">
         <input type="radio" name="look" value="${id}" data-look-pick ${look() === id ? 'checked' : ''}>
-        <span class="look-prev ${id}" aria-hidden="true"><span class="lp-k">${id === 'herbario' ? 'Nº 01 — hecha para ti' : 'Hecha para ti'}</span><span class="lp-t">Buenas tardes</span><span class="lp-row"><i></i><i></i><i></i></span></span>
+        <span class="look-prev ${id}" aria-hidden="true"><span class="lp-k">${HOME_ALT[id]?.kind || 'Hecha para ti'}</span><span class="lp-t">Buenas tardes</span><span class="lp-row"><i></i><i></i><i></i></span></span>
         <span class="look-txt"><b>${name}</b><small>${desc}</small></span></label>`).join('')}</div>`),
     audio: () => `<div id="ajustes-audio">${P_('Reproducción', `<label class="switch first"><input type="checkbox" data-toggle="autoplay" ${S.settings.autoplay === false ? '' : 'checked'}><span><b>Reproducción automática</b>
         <small>Cuando se acaba lo que estás escuchando, sigue con canciones parecidas de tu biblioteca.</small></span></label>

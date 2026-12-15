@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 300" width="120" height="300">
+  <!-- Helecho que asoma por el borde del Inicio en el estilo «Invernadero». -->
+  <path d="M100 300C90 200 70 120 20 20" stroke="#8db38b" stroke-width="2" fill="none"/>
+  <g fill="#5e8a61">
+    <path d="M88 240c-20-4-34 2-40 10 18 4 32 0 40-10z"/><path d="M80 200c-20-6-34 0-40 8 18 6 32 2 40-8z"/>
+    <path d="M70 160c-18-6-32-2-38 6 16 6 30 2 38-6z"/><path d="M58 120c-16-6-28-2-34 4 14 6 26 4 34-4z"/>
+    <path d="M44 80c-14-6-24-4-30 2 12 6 22 4 30-2z"/><path d="M92 236c10-16 22-22 32-20-6 14-18 20-32 20z"/>
+    <path d="M84 196c10-16 22-22 30-20-6 14-16 20-30 20z"/><path d="M75 156c8-14 18-20 26-18-5 12-14 18-26 18z"/>
+    <path d="M64 116c7-12 15-17 22-15-4 10-12 15-22 15z"/>
+  </g>
+</svg>

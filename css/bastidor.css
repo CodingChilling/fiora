@@ -4,7 +4,7 @@
    los colores y la letra, y da aire de costura a lo que ya existe (mezclas como
    retales, la barra de progreso como un pespunte, la portada cosida al lino).
    No añade funciones: solo viste las que hay. Es el aspecto por defecto: todo
-   va dentro de un bloque que deja de aplicarse si se elige otro aspecto
+   va dentro de un bloque que deja de aplicarse si se elige otro estilo
    (html[data-look]); :where() hace que ese bloque no sume especificidad.
    Letras: Fraunces (títulos) y Figtree (texto), servidas desde /fonts (OFL).
    ========================================================================== */
@@ -20,7 +20,7 @@
   font-weight: 300 900; font-style: normal; font-display: swap;
 }
 
-:where(:root:not([data-look="herbario"])) {
+:where(:root:not([data-look])) {
   &:root {
     --bg: #1a1320;
     --surface: #241a2c;

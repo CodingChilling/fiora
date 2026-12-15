@@ -1,0 +1,242 @@
+/* ==========================================================================
+   Estilo «Invernadero»
+   De noche, en un invernadero con la lámpara encendida: verde oscuro, luz
+   ámbar que entra por una esquina, cristales con su marco y un helecho que
+   asoma. Se elige en Ajustes → Estilo de la app (html[data-look="invernadero"]);
+   va después de styles.css y solo viste lo que ya existe. Siempre es oscuro.
+   Letras: DM Serif Display (títulos) y DM Sans (texto), servidas desde /fonts
+   (OFL).
+   ========================================================================== */
+
+@font-face {
+  font-family: "DM Serif Display";
+  src: url(../fonts/dm-serif-display.woff2) format("woff2");
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "DM Serif Display";
+  src: url(../fonts/dm-serif-display-italic.woff2) format("woff2");
+  font-weight: 400; font-style: italic; font-display: swap;
+}
+@font-face {
+  font-family: "DM Sans";
+  src: url(../fonts/dm-sans.woff2) format("woff2-variations"), url(../fonts/dm-sans.woff2) format("woff2");
+  font-weight: 100 1000; font-style: normal; font-display: swap;
+}
+
+:where(:root[data-look="invernadero"]) {
+  &:root {
+    color-scheme: dark;
+    --bg: #13201a;
+    --surface: #1b2c23;
+    --surface-2: #1f3328;
+    --line: #2e4538;
+    --frame: #3b5a47;           /* marco de los cristales y bordes de las tarjetas */
+    --text: #efe8d8;
+    --muted: #a9b5a3;
+    --accent: #f2b56b;          /* luz de la lámpara */
+    --accent-2: #f7cc94;
+    --accent-ink: #13201a;
+    --danger: #f08a7e;
+    --chart: #f2b56b;
+    --sage: #b9d4b2;
+    --leaf: #8db38b;
+    --leaf-d: #5e8a61;
+    --rose: #e8a0a8;
+    --glow: 0 0 24px rgb(242 181 107 / .45);
+    --radius: 18px;
+    --font-display: "DM Serif Display", Georgia, "Times New Roman", serif;
+    --font-text: "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+
+  /* ---------- Verde de noche con la luz de la lámpara en una esquina ---------- */
+  & body, & #now {
+    background-color: var(--bg);
+    background-image: radial-gradient(circle at 0 0, rgb(242 181 107 / .17), transparent 400px);
+    background-repeat: no-repeat;
+  }
+  & body { font-family: var(--font-text); }
+  & h1, & h2, & h3, & .hero h1, & #now .meta b, & .sheet-head b, & .dlg h3 { font-family: var(--font-display); font-weight: 400; letter-spacing: 0; }
+  & h2 { font-size: 22px; }
+  & .mix b, & .card b, & .row-text b, & .btn { font-weight: 700; }
+  & ::selection { background: rgb(242 181 107 / .35); }
+
+  /* ---------- Navegación ---------- */
+  & #nav { background: var(--bg); border-color: var(--line); }
+  & #nav-links a { color: var(--muted); font-weight: 600; }
+  & #nav-links a.on { color: var(--accent); }
+  @media (min-width: 900px) {
+    & #nav { background: var(--surface); }
+    & #nav .brand { font-family: var(--font-display); font-weight: 400; font-size: 22px; letter-spacing: 0; }
+    & #nav-links a:hover { background: var(--surface-2); color: var(--text); }
+    & #nav-links a.on { background: var(--surface-2); color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--frame); }
+  }
+  /* en el móvil, la navegación y el reproductor forman una sola tarjeta con borde */
+  @media (max-width: 899px) {
+    & #nav { margin: 0 14px calc(10px + var(--safe-b)); padding-bottom: 0; background: var(--surface-2); border: 1.5px solid var(--frame); border-radius: 22px; }
+    & #app:has(#mini:not([hidden])) #nav { border-top: 1.5px solid var(--line); border-radius: 0 0 22px 22px; }
+    & #nav-links { height: 52px; }
+    & #nav-links a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
+  & .brand-m { display: none; }
+
+  /* ---------- Cabecera del Inicio: la lámpara encendida y un helecho ---------- */
+  & .home-head { position: relative; isolation: isolate; display: block; margin-bottom: 18px; }
+  & .home-head::after {
+    content: ""; position: absolute; z-index: -1; right: -48px; top: 96px; width: 120px; height: 300px; pointer-events: none; opacity: .35;
+    background: url(../img/invernadero-helecho.svg) center / contain no-repeat;
+  }
+  & .lampara { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+  & .lampara::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); flex: none; }
+  & .home-head h1 { margin: 6px 0 0; font-size: clamp(32px, 9.4vw, 44px); line-height: 1.05; }
+  & .home-head h1 i { color: var(--sage); }
+
+  /* ---------- Botones ---------- */
+  & .btn { background: var(--surface-2); box-shadow: inset 0 0 0 1.5px var(--frame); }
+  & .btn:hover { background: #253c2f; }
+  & .btn.ghost { background: none; border: 0; }
+  & .btn.primary { background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 18px rgb(242 181 107 / .3); }
+  & .btn.primary:hover { background: var(--accent-2); }
+  & .play-fab, & .card-play { background: var(--accent); color: var(--accent-ink); box-shadow: var(--glow); }
+  & .icon-btn:hover { background: var(--surface-2); }
+  & .icon-btn.on { color: var(--accent); }
+  & .fav.on .ic { fill: var(--rose); stroke: var(--rose); }
+  & .tabs a, & .chip { background: var(--surface); border-color: var(--line); }
+  & .tabs a.on, & .chip.on, & .seg .chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  & .seg .chip { background: var(--surface); }
+  & .field { background: var(--surface); border: 1.5px solid var(--line); border-radius: 14px; }
+  & .lbl .field { background: var(--surface); }
+  & .toast { font-family: var(--font-text); }
+
+  /* ---------- Portadas ---------- */
+  & .cover { border-radius: 12px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .04); }
+  & .cover:not(.has) { background: hsl(var(--hue) 22% 25%); color: hsl(var(--hue) 40% 80%); }
+  & .cover:not(.has) i { opacity: 1; font-family: var(--font-display); font-style: italic; font-weight: 400; text-transform: none; font-size: 1.3em; }
+  & .card { background: var(--surface); border-radius: 18px; box-shadow: inset 0 0 0 1.5px var(--line); }
+  & .card:hover { background: var(--surface-2); }
+  & .card .cover { border-radius: 14px; box-shadow: 0 0 0 1.5px var(--frame); }
+  & .card .cover.round { border-radius: 50%; }
+  & .row-main .cover { border-radius: 10px; box-shadow: 0 0 0 1px var(--frame); }
+  & .hero .cover { border-radius: 20px; box-shadow: 0 0 0 1.5px var(--frame), 0 24px 50px -18px rgb(0 0 0 / .8); }
+  & .hero .kind, & .kind { color: var(--sage); text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 700; }
+  & .hero .flor { width: min(150px, 38vw); height: auto; flex: none; padding: 14px; background: var(--surface); border: 1.5px solid var(--frame); border-radius: 20px; box-sizing: content-box; }
+
+  /* ---------- Listas ---------- */
+  & .row, & .row-main { border-radius: 12px; }
+  & .row:hover, & .row-main:hover { background: var(--surface); }
+  & .group-head { color: var(--accent); }
+
+  /* «Escuchado hace poco» en tarjetas, como macetas en una repisa */
+  & .home-recent .rows { display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - 24px) / 3); gap: 12px; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; }
+  & .home-recent .rows::-webkit-scrollbar { display: none; }
+  @media (min-width: 900px) { & .home-recent .rows { grid-auto-columns: 150px; } }
+  & .home-recent .row { position: relative; flex-direction: column; align-items: stretch; min-height: 0; padding: 0; }
+  & .home-recent .row:hover, & .home-recent .row-main:hover { background: none; }
+  & .home-recent .row-main { flex-direction: column; align-items: stretch; gap: 6px; padding: 0; }
+  & .home-recent .row-main .cover { width: 100%; font-size: 30px; border-radius: 14px; box-shadow: 0 0 0 1.5px var(--frame); }
+  & .home-recent .row-text b { font-size: 13px; }
+  & .home-recent .row-text b, & .home-recent .row-text small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & .home-recent .row-text small { color: var(--muted); font-size: 12px; }
+  & .home-recent .row :is(.fav, .dur, .where, .feat-mark, .note-mark) { display: none; }
+  & .home-recent .row [data-act="more"] { position: absolute; top: 6px; right: 6px; width: 32px; height: 32px; color: var(--text); background: rgb(19 32 26 / .72); }
+
+  /* ---------- Mezcla diaria: un cristal del invernadero con su marco ---------- */
+  & .mix.feature {
+    position: relative; display: block; height: 170px; min-height: 0; padding: 0; overflow: hidden; color: var(--text);
+    border-radius: 20px; border: 1.5px solid var(--frame); background-color: var(--surface);
+    background-image:
+      repeating-linear-gradient(90deg, transparent 0 calc(25% - 1.5px), var(--line) calc(25% - 1.5px) 25%),
+      repeating-linear-gradient(180deg, transparent 0 calc(33.333% - 1.5px), var(--line) calc(33.333% - 1.5px) 33.333%),
+      linear-gradient(rgb(242 181 107 / .16), rgb(242 181 107 / .16)), linear-gradient(rgb(242 181 107 / .10), rgb(242 181 107 / .10)), linear-gradient(rgb(242 181 107 / .08), rgb(242 181 107 / .08));
+    background-size: auto, auto, 25% 33.333%, 25% 33.333%, 25% 33.333%;
+    background-position: 0 0, 0 0, 100% 0, 66.667% 0, 100% 50%;
+    background-repeat: repeat, repeat, no-repeat, no-repeat, no-repeat;
+  }
+  & .mix.feature:hover { border-color: #4a6d57; }
+  & .mix.feature .flor { position: absolute; right: 18px; top: 14px; width: 104px; height: 104px; }
+  & .feat-text { position: absolute; left: 18px; right: 18px; bottom: 16px; display: flex; flex-direction: column; padding-right: 64px; }
+  & .mix.feature .kind { font-size: 12px; }
+  & .mix.feature b { font-family: var(--font-display); font-weight: 400; font-size: 28px; line-height: 1.1; }
+  & .mix.feature small { font-size: 13px; color: var(--muted); }
+  & .feat-play { position: absolute; right: 0; bottom: 0; }
+  & .feat-play .pc { width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); box-shadow: var(--glow); }
+  & .feat-play .ic { width: 22px; height: 22px; margin-left: 3px; }
+  @media (min-width: 900px) { & .mix.feature { max-width: 600px; } }
+
+  /* ---------- El resto de mezclas: una lista con marco ---------- */
+  & .fichas { display: flex; flex-direction: column; margin: 16px 0 4px; border: 1.5px solid var(--line); border-radius: 18px; overflow: hidden; background: rgb(27 44 35 / .7); }
+  @media (min-width: 900px) { & .fichas { max-width: 600px; } }
+  & .ficha { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 11px 14px; color: var(--text); }
+  & .ficha + .ficha { border-top: 1.5px solid var(--line); }
+  & .ficha:hover { background: var(--surface-2); }
+  & .ficha .no { display: none; }
+  & .ficha .fi { display: grid; color: var(--accent); }
+  & .ficha .fi .ic { width: 22px; height: 22px; stroke-width: 1.8; }
+  & .ficha[data-mix="favoritos"] .fi { color: var(--rose); }
+  & .ficha[data-mix="redescubre"] .fi, & .ficha[data-mix="recientes"] .fi { color: var(--leaf); }
+  & .ficha b { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & .ficha small { flex: none; color: var(--muted); font-size: 13px; }
+
+  /* ---------- «Por ambiente» ---------- */
+  & .weaves { display: flex; gap: 8px; margin: 0 -16px 0 0; padding: 0 16px 2px 0; overflow-x: auto; scrollbar-width: none; }
+  & .weaves::-webkit-scrollbar { display: none; }
+  @media (min-width: 900px) { & .weaves { flex-wrap: wrap; margin-right: 0; padding-right: 0; } }
+  & .weave { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line); font-size: 14px; }
+  & .weave:hover { background: var(--surface-2); }
+  & .weave b { font-weight: 700; text-transform: capitalize; }
+  & .weave span { color: var(--accent); font-weight: 700; }
+
+  /* ---------- Barras de posición y volumen ---------- */
+  & input[type=range]::-webkit-slider-runnable-track { height: 3px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--p), var(--line) var(--p)); }
+  & input[type=range]::-moz-range-track { height: 3px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--p), var(--line) var(--p)); }
+  & input[type=range]::-webkit-slider-thumb { width: 14px; height: 14px; margin-top: -5.5px; background: var(--accent); box-shadow: 0 0 10px rgb(242 181 107 / .6); }
+  & input[type=range]::-moz-range-thumb { width: 14px; height: 14px; background: var(--accent); box-shadow: 0 0 10px rgb(242 181 107 / .6); }
+
+  /* ---------- Mini reproductor ---------- */
+  & #mini { background: var(--surface-2); border-top: 1.5px solid var(--frame); }
+  & #mini .cover { border-radius: 12px; }
+  & #mini .play.js-play { background: var(--accent); color: var(--accent-ink) !important; }
+  & #mini .icon-btn.on { color: var(--accent); }
+  @media (max-width: 899px) {
+    /* parte de arriba de la tarjeta que sigue con la navegación; el progreso, debajo del título */
+    & #mini { margin: 0 14px; border: 1.5px solid var(--frame); border-bottom: 0; border-radius: 22px 22px 0 0; padding-bottom: 12px; }
+    & #mini .bar { padding: 4px 10px 0 12px; }
+    & #mini .cover { width: 42px; }
+    & #mini .play.js-play { width: 44px; height: 44px; }
+    & #mini .icon-btn.mob:not(.play) { color: var(--text); }
+    & #mini .line { top: auto; bottom: 6px; left: 12px; right: 12px; height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; }
+    & #mini .line i { background: var(--accent); border-radius: 3px; }
+  }
+
+  /* ---------- Reproduciendo ---------- */
+  & #now .top .seg { background: none; padding: 0; gap: 2px; }
+  & #now .top .seg button { position: relative; background: none; border-radius: 10px; min-height: 44px; padding: 10px 12px 12px; }
+  & #now .top .seg button.on { background: none; color: var(--accent); }
+  & #now .top .seg button.on::after { content: ""; position: absolute; left: 50%; bottom: 5px; width: 18px; height: 2px; border-radius: 2px; translate: -50% 0; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  & #now .stage { padding: 24px 0 18px; container-type: size; }
+  & #now .stage .cover {
+    height: auto; max-height: none; max-width: none; width: min(100cqw - 40px, 100cqh - 40px, 400px);
+    border-radius: 20px; box-shadow: 0 0 0 1.5px var(--frame), 0 30px 60px -22px rgb(0 0 0 / .85), 0 0 90px -20px rgb(242 181 107 / .35);
+  }
+  & #now .meta b { font-size: clamp(26px, 7vw, 32px); line-height: 1.1; }
+  & #now .meta .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; overflow: visible; white-space: normal; }
+  & #now .meta .tags span { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--sage); box-shadow: inset 0 0 0 1.5px var(--frame); }
+  & #now .meta .tags span.m { color: var(--accent); }
+  & #now .ctl .big { width: 72px; height: 72px; background: var(--accent); color: var(--accent-ink); box-shadow: var(--glow); }
+  & #now .ctl .big:hover { background: var(--accent-2); }
+  & #now .ctl .js-shuffle.on, & #now .ctl .js-repeat.on { color: var(--accent); }
+  & .lyrics { font-family: var(--font-display); font-weight: 400; letter-spacing: 0; font-size: 25px; }
+  & .lyrics.plain { font-family: var(--font-text); font-size: 17px; }
+
+  /* ---------- Hojas, paneles y ajustes ---------- */
+  & dialog#sheet { background: var(--surface-2); border: 1.5px solid var(--frame); border-bottom: 0; border-radius: 22px 22px 0 0; }
+  @media (min-width: 600px) { & dialog#sheet { border-bottom: 1.5px solid var(--frame); border-radius: 22px; } }
+  & .menu button:hover { background: var(--surface); }
+  & .panel { background: var(--surface); border-radius: 18px; box-shadow: inset 0 0 0 1.5px var(--line); }
+  & .set-group h3 { color: var(--accent); }
+  & .set-list { background: var(--surface); border-radius: 18px; box-shadow: inset 0 0 0 1.5px var(--line); }
+  & .set-list .set-row + .set-row { border-top: 1.5px solid var(--line); }
+  & .set-ic { color: hsl(var(--h) 60% 74%); background: hsl(var(--h) 45% 50% / .16); }
+  & .set-hero { background: linear-gradient(135deg, rgb(242 181 107 / .16), var(--surface)); border: 1.5px solid var(--frame); }
+  & .stamp { color: hsl(var(--hue) 70% 74%); }
+}

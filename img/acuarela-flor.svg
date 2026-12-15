@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="92" height="92">
+  <!-- Flor de la Mezcla diaria en el estilo «Acuarela»: pétalos redondos que se transparentan, como manchas de color. -->
+  <path d="M50 66C53 80 48 90 43 100" fill="none" stroke="#6fa487" stroke-width="3" stroke-linecap="round"/>
+  <path d="M49 82c-8-1-14-6-15-12 8 0 13 5 15 12z" fill="#8cc0a2" opacity=".85"/>
+  <g transform="translate(50 44)">
+    <g fill="#f4a9b8" opacity=".85">
+      <circle cy="-16" r="13"/><circle cx="15" cy="-5" r="13"/><circle cx="9" cy="13" r="13"/><circle cx="-9" cy="13" r="13"/><circle cx="-15" cy="-5" r="13"/>
+    </g>
+    <circle r="8" fill="#f7d774"/>
+    <circle cx="-2.5" cy="-2.5" r="2.5" fill="#fff" opacity=".55"/>
+  </g>
+</svg>
