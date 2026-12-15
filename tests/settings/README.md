@@ -2,7 +2,8 @@
 
 `settings-e2e.cjs` recorre Ajustes con Playwright en móvil (390 px) y escritorio (1280 px):
 
-- La portada lista las siete secciones con un resumen real de cada una («Sin conectar», «Sin sesión», «1 bucket · N canciones»…), sin formularios, y destaca la guía mientras no hay bucket.
+- La portada lista las ocho secciones con un resumen real de cada una («Sin conectar», «Sin sesión», «1 bucket · N canciones»…), sin formularios, y destaca la guía mientras no hay bucket.
+- **Estilo de la app**: por defecto es Ciruela; al elegir Herbario cambia al momento, se recuerda al recargar, el Inicio lleva su cabecera y el estilo va en los ajustes que se guardan en la cuenta; después se vuelve a Ciruela.
 - Cada sección abre su propia página (`#/ajustes/<sección>`), sin desbordamiento horizontal; «Atrás» vuelve a la portada y una sección desconocida muestra la portada.
 - En escritorio, el menú lateral marca la sección actual y permite cambiar de una a otra.
 - **Guía del bucket (Ayuda)**: los dos caminos («Crear mi bucket», 7 pasos, y «Tengo un enlace», 4 pasos), el progreso, que solo el paso actual esté abierto, los nombres de la consola de Oracle y las preguntas frecuentes.

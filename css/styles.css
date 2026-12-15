@@ -1541,6 +1541,29 @@ body.offline #view { padding-top: calc(48px + var(--safe-t)); }
 .set-hero .row-text b { display: block; font-size: 16px; }
 .set-hero .row-text small { display: block; color: var(--muted); margin-top: 2px; }
 .set-credits { text-align: center; font-size: 12px; margin-top: 8px; }
+/* Ajustes → Estilo de la app: cada opción lleva una muestra pintada con sus propios colores y letras,
+   así se ve igual sea cual sea el estilo activo. */
+.looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; margin-top: 14px; }
+.look-opt { display: grid; grid-template-columns: auto 1fr; gap: 10px 12px; align-items: start; padding: 10px 12px 12px; border-radius: var(--radius); border: 1px solid var(--line); cursor: pointer; }
+.look-opt:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.look-opt input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent); }
+.look-txt b { display: block; }
+.look-txt small { display: block; color: var(--muted); margin-top: 2px; }
+.look-prev { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; height: 124px; padding: 14px 16px; border-radius: 6px; overflow: hidden; }
+.look-prev .lp-row { display: flex; gap: 8px; margin-top: auto; }
+.look-prev .lp-row i { display: block; }
+.look-prev.ciruela { background: #1a1320 repeating-linear-gradient(90deg, rgb(0 0 0 / .16) 0 1px, transparent 1px 3px); color: #f3ebf1; }
+.look-prev.ciruela .lp-k { font: 700 10px/1 "Figtree", system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: #f0a3b5; }
+.look-prev.ciruela .lp-t { font: 620 22px/1.1 "Fraunces", Georgia, serif; font-variation-settings: "SOFT" 100; }
+.look-prev.ciruela .lp-row i { width: 34px; height: 34px; background: #6e4a7e; outline: 1.3px dashed rgb(255 255 255 / .45); outline-offset: -5px; rotate: -2deg; }
+.look-prev.ciruela .lp-row i:nth-child(2) { background: #3f7a6e; rotate: 1.5deg; }
+.look-prev.ciruela .lp-row i:nth-child(3) { background: #a85a70; rotate: -1deg; }
+.look-prev.herbario { background: #e9dcc3; color: #3b2f25; }
+.look-prev.herbario .lp-k { font: 12px/1 "Special Elite", "Courier New", monospace; color: #a4502e; }
+.look-prev.herbario .lp-t { font: 700 20px/1.15 "Libre Baskerville", Georgia, serif; }
+.look-prev.herbario .lp-row i { width: 52px; height: 30px; background: #fbf6ea; border: 1px solid #d8c8a8; rotate: .8deg; }
+.look-prev.herbario .lp-row i:nth-child(2) { rotate: -.6deg; }
+.look-prev.herbario .lp-row i:nth-child(3) { rotate: .5deg; }
 .set-wrap { display: block; }
 .set-side { display: none; }
 .set-body { max-width: 760px; min-width: 0; }

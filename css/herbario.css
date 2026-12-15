@@ -1,0 +1,261 @@
+/* ==========================================================================
+   Estilo «Herbario»
+   Papel crema, tinta de máquina de escribir y flores prensadas: Fiora como un
+   cuaderno de colección. Se elige en Ajustes → Estilo de la app y se aplica
+   con html[data-look="herbario"] (js/look.js lo pone antes de pintar). Igual
+   que bastidor.css, va después de styles.css y solo viste lo que ya existe.
+   Siempre es claro, aunque el sistema esté en modo oscuro.
+   Letras: Libre Baskerville (títulos), Special Elite (rótulos a máquina) y
+   Karla (texto), servidas desde /fonts (OFL y Apache 2.0).
+   ========================================================================== */
+
+@font-face {
+  font-family: "Libre Baskerville";
+  src: url(../fonts/libre-baskerville-700.woff2) format("woff2");
+  font-weight: 700; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "Libre Baskerville";
+  src: url(../fonts/libre-baskerville-italic.woff2) format("woff2");
+  font-weight: 400; font-style: italic; font-display: swap;
+}
+@font-face {
+  font-family: "Special Elite";
+  src: url(../fonts/special-elite.woff2) format("woff2");
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "Karla";
+  src: url(../fonts/karla.woff2) format("woff2-variations"), url(../fonts/karla.woff2) format("woff2");
+  font-weight: 200 800; font-style: normal; font-display: swap;
+}
+
+:where(:root[data-look="herbario"]) {
+  /* :root lleva la misma especificidad que en styles.css, así que estas variables mandan en claro y en oscuro */
+  &:root {
+    color-scheme: light;
+    --bg: #e9dcc3;
+    --surface: #fbf6ea;
+    --surface-2: #f1e6d0;
+    --line: #d8c8a8;
+    --rule: #b8a584;            /* filetes de tinta: bajo los títulos y sobre la navegación */
+    --dash: #c9b795;
+    --text: #3b2f25;
+    --muted: #6e5d4b;
+    --accent: #a4502e;          /* tinta roja de los números */
+    --accent-2: #c76b4a;
+    --accent-ink: #fbf6ea;
+    --danger: #b3261e;
+    --chart: #a4502e;
+    --mustard: #e0b44c;
+    --olive: #6b7a3e;
+    --tape: rgb(214 170 120 / .65);
+    --radius: 4px;
+    --font-display: "Libre Baskerville", Georgia, "Times New Roman", serif;
+    --font-type: "Special Elite", "Courier New", ui-monospace, monospace;
+    --font-text: "Karla", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+
+  /* ---------- Papel y letra ---------- */
+  & body, & #now {
+    background-color: var(--bg);
+    /* grano del papel: dos tramas de puntitos muy suaves */
+    background-image: radial-gradient(rgb(59 47 37 / .05) .6px, transparent .9px), radial-gradient(rgb(255 255 255 / .35) .6px, transparent .9px);
+    background-size: 7px 7px, 11px 11px;
+    background-position: 0 0, 3px 5px;
+  }
+  & body { font-family: var(--font-text); }
+  & h1, & h2, & h3, & .hero h1, & #now .meta b, & .sheet-head b, & .dlg h3 { font-family: var(--font-display); letter-spacing: 0; }
+  & h1 { font-weight: 700; }
+  & h2 { font-style: italic; font-weight: 400; font-size: 19px; }
+  & .wrap > h2 { border-bottom: 1px solid var(--rule); padding-bottom: 6px; }
+  & .mix b, & .card b, & .row-text b { font-weight: 700; }
+  & ::selection { background: rgb(224 180 76 / .45); }
+
+  /* ---------- Navegación: rótulos a máquina ---------- */
+  & #nav { background: var(--bg); border-color: var(--rule); }
+  & #nav-links a { font-family: var(--font-type); font-weight: 400; color: var(--muted); }
+  & #nav-links a.on { color: var(--accent); }
+  @media (max-width: 899px) {
+    & #nav-links a { font-size: 11px; gap: 2px; }
+    & #nav-links a.on span { border-bottom: 1.5px solid var(--accent); }
+  }
+  @media (min-width: 900px) {
+    & #nav { background: #e3d4b8; border-right: 1px solid var(--rule); }
+    & #nav .brand { font-family: var(--font-display); font-weight: 700; letter-spacing: 0; font-size: 20px; }
+    & #nav-links a { font-size: 14px; border-radius: 2px; }
+    & #nav-links a:hover { background: rgb(251 246 234 / .6); }
+    & #nav-links a.on { background: var(--surface); box-shadow: 0 0 0 1px var(--line), 0 2px 0 var(--line); }
+  }
+  & .brand-m { display: none; }
+
+  /* ---------- Cabecera del Inicio: tomo de la colección y fecha ---------- */
+  & .home-head { align-items: flex-end; flex-wrap: nowrap; border-bottom: 1px solid var(--rule); padding-bottom: 10px; margin-bottom: 18px; }
+  & .home-head > div { flex: 1; min-width: 0; }
+  & .home-head h1 { margin: 4px 0 0; font-size: clamp(28px, 7.6vw, 36px); line-height: 1.1; }
+  & .tomo { display: block; font-family: var(--font-type); font-size: 12px; color: var(--muted); }
+  & .fecha { flex: none; font-family: var(--font-type); font-size: 12px; line-height: 1.35; color: var(--accent); text-align: right; }
+
+  /* ---------- Botones ---------- */
+  & .btn { border-radius: 3px; font-weight: 700; background: var(--surface); box-shadow: 0 0 0 1px var(--line), 0 2px 0 var(--line); }
+  & .btn:hover { background: #fffaf0; }
+  & .btn.ghost { background: none; box-shadow: none; border: 1px solid var(--rule); }
+  & .btn.primary { background: var(--text); color: var(--accent-ink); box-shadow: 0 2px 0 #1f1812; }
+  & .btn.primary:hover { background: #4a3c30; }
+  & .play-fab, & .card-play { background: var(--text); color: var(--accent-ink); box-shadow: 0 0 0 3px var(--bg), 0 0 0 4px var(--rule); }
+  & .icon-btn:hover { background: rgb(59 47 37 / .07); }
+  & .icon-btn.on { color: var(--accent); }
+  & .fav.on .ic { fill: var(--accent-2); stroke: var(--accent-2); }
+  & .tabs a, & .chip { border-radius: 3px; background: var(--surface); border: 1px solid var(--line); }
+  & .tabs a.on, & .chip.on, & .seg .chip.on { background: var(--text); color: var(--accent-ink); border-color: var(--text); }
+  & .seg .chip { background: var(--surface); }
+  & .field { border-radius: 3px; background: var(--surface); border-color: var(--line); }
+  & .lbl .field { background: var(--surface); }
+  & .switch input { accent-color: var(--accent); }
+  & .toast { background: var(--text); color: var(--accent-ink); border-radius: 3px; font-family: var(--font-text); }
+  & .link { text-decoration-color: var(--rule); }
+
+  /* ---------- Portadas: fotos pegadas al papel ---------- */
+  & .cover { border-radius: 2px; box-shadow: 0 0 0 1px rgb(59 47 37 / .08); }
+  /* sin imagen: la inicial del álbum en cursiva sobre papel teñido del color de siempre */
+  & .cover:not(.has) { background: hsl(var(--hue) 32% 84%); color: hsl(var(--hue) 45% 30%); }
+  & .cover:not(.has) i { opacity: 1; font-family: var(--font-display); font-style: italic; font-weight: 400; text-transform: none; font-size: 1.25em; }
+  & .cover:not(.has) i .ic { stroke: currentColor; }
+  & .card { background: var(--surface); border-radius: 2px; box-shadow: 0 0 0 1px var(--line), 0 2px 0 var(--line); }
+  & .card:hover { background: #fffaf0; }
+  & .card .cover { border-radius: 1px; box-shadow: 0 1px 3px rgb(59 47 37 / .25); }
+  & .card .cover.round { border-radius: 50%; }
+  & .card small { font-family: var(--font-type); font-size: 12px; }
+  & .hero .cover { border-radius: 2px; box-shadow: 0 0 0 6px var(--surface), 0 0 0 7px var(--line), 0 14px 24px -8px rgb(59 47 37 / .45); }
+  & .hero .kind { font-family: var(--font-type); color: var(--accent); text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 13px; }
+  & .hero .flor { width: min(150px, 38vw); height: auto; flex: none; rotate: -2deg; box-shadow: 0 2px 0 var(--line), 0 12px 22px -8px rgb(59 47 37 / .4); }
+
+  /* ---------- Listas: renglones de un registro ---------- */
+  & .row { border-radius: 0; border-bottom: 1px dashed var(--dash); }
+  & .row:hover, & .row-main:hover { background: rgb(251 246 234 / .55); }
+  & .row-main { border-radius: 0; }
+  & .row .dur { font-family: var(--font-type); font-size: 12px; color: var(--muted); }
+  & .row-main .cover { border-radius: 1px; box-shadow: 0 1px 2px rgb(59 47 37 / .3); }
+  & .num { font-family: var(--font-type); color: var(--accent); }
+  & .group-head { font-family: var(--font-type); font-weight: 400; letter-spacing: .02em; }
+  /* «Escuchado hace poco» numerado en romanos, como un índice */
+  & .home-recent .rows { counter-reset: reg; }
+  & .home-recent .row { counter-increment: reg; }
+  & .home-recent .row-main::before { content: counter(reg, lower-roman) "."; flex: none; min-width: 30px; white-space: nowrap; font-family: var(--font-type); color: var(--accent); }
+  & .kind { font-family: var(--font-type); font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--accent); }
+
+  /* ---------- Mezcla diaria: ficha con flor prensada y cinta adhesiva ---------- */
+  & .mix.feature {
+    position: relative; display: flex; align-items: stretch; gap: 14px; margin: 10px 4px 0; padding: 16px 16px 14px;
+    background: var(--surface); border-radius: 0; rotate: -1.2deg; min-height: 0;
+    box-shadow: 0 2px 0 var(--line), 0 10px 22px rgb(59 47 37 / .14);
+  }
+  & .mix.feature:hover { background: #fffaf0; }
+  @media (min-width: 900px) { & .mix.feature { max-width: 600px; } }
+  & .mix.feature::before { content: ""; position: absolute; top: -10px; left: 50%; width: 86px; height: 22px; margin-left: -43px; background: var(--tape); rotate: 3deg; }
+  & .mix.feature .flor { width: 96px; height: 128px; flex: none; }
+  & .feat-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  & .mix.feature .kind { font-family: var(--font-type); font-weight: 400; font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--accent); }
+  & .mix.feature b { font-family: var(--font-display); font-size: 22px; line-height: 1.2; margin-top: 4px; }
+  & .mix.feature small { font-family: var(--font-display); font-style: italic; font-size: 13px; color: var(--muted); margin-top: 2px; }
+  & .feat-play { margin-top: auto; padding-top: 12px; display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; }
+  & .feat-play .pc { width: 40px; height: 40px; border-radius: 50%; border: 1.5px solid currentColor; display: grid; place-items: center; flex: none; }
+  & .feat-play .ic { width: 16px; height: 16px; margin-left: 2px; }
+
+  /* ---------- El resto de mezclas: fichas numeradas ---------- */
+  & .fichas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 18px 0 4px; }
+  @media (min-width: 900px) { & .fichas { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } }
+  & .ficha { display: block; padding: 10px 12px; min-height: 74px; background: var(--surface); border: 1px solid var(--line); rotate: .8deg; }
+  & .ficha:nth-child(4n+2) { rotate: -.6deg; }
+  & .ficha:nth-child(4n+3) { rotate: -.4deg; }
+  & .ficha:nth-child(4n) { rotate: .5deg; }
+  & .ficha:hover { background: #fffaf0; }
+  & .ficha .no { display: block; font-family: var(--font-type); font-size: 11px; color: var(--accent); }
+  & .ficha b { display: block; font-family: var(--font-display); font-size: 14px; line-height: 1.3; margin-top: 2px; }
+  & .ficha small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 1px; }
+
+  /* ---------- «Por ambiente»: etiquetas de espécimen escritas a máquina ---------- */
+  & .weaves { display: flex; gap: 8px; margin: 0 -16px 0 0; padding: 0 16px 2px 0; overflow-x: auto; scrollbar-width: none; }
+  & .weaves::-webkit-scrollbar { display: none; }
+  @media (min-width: 900px) { & .weaves { flex-wrap: wrap; margin-right: 0; padding-right: 0; } }
+  & .weave {
+    flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px 0 26px;
+    font-family: var(--font-type); font-size: 13px; color: var(--text); background: var(--surface);
+    border: 1px solid var(--rule); border-radius: 3px 10px 10px 3px;
+    /* el agujero del cordel */
+    background-image: radial-gradient(circle at 12px 50%, var(--bg) 0 3.5px, var(--rule) 3.5px 4.5px, transparent 4.5px);
+  }
+  & .weave b { font-weight: 400; text-transform: capitalize; }
+  & .weave span { color: var(--accent); }
+  & .weave:hover { background-color: #fffaf0; }
+
+  /* ---------- Barras de posición y volumen: un filete de tinta ---------- */
+  & input[type=range]::-webkit-slider-runnable-track { height: 3px; border-radius: 0; background: linear-gradient(90deg, var(--accent) var(--p), var(--rule) var(--p)) 0 50% / 100% 2px no-repeat; }
+  & input[type=range]::-moz-range-track { height: 3px; border-radius: 0; background: linear-gradient(90deg, var(--accent) var(--p), var(--rule) var(--p)) 0 50% / 100% 2px no-repeat; }
+  & input[type=range]::-webkit-slider-thumb { width: 13px; height: 13px; margin-top: -5px; background: var(--surface); box-shadow: inset 0 0 0 2px var(--text); }
+  & input[type=range]::-moz-range-thumb { width: 13px; height: 13px; background: var(--surface); box-shadow: inset 0 0 0 2px var(--text); }
+
+  /* ---------- Mini reproductor: una cinta oscura con el progreso en mostaza ---------- */
+  & #mini { background: var(--text); color: var(--surface); border-top: 0; }
+  & #mini .row-text small, & #mini .seek { font-family: var(--font-type); color: var(--line); }
+  & #mini .line { top: 0; height: 2px; }
+  & #mini .line i { background: var(--mustard); }
+  & #mini .cover { border-radius: 0; box-shadow: none; }
+  & #mini .icon-btn { color: var(--line); }
+  & #mini .icon-btn:hover { color: var(--surface); background: rgb(255 255 255 / .08); }
+  & #mini .icon-btn.on { color: var(--mustard); }
+  & #mini .play.js-play { color: var(--surface) !important; background: none; box-shadow: inset 0 0 0 1.5px var(--surface); }
+  & #mini input[type=range]::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--mustard) var(--p), rgb(251 246 234 / .25) var(--p)) 0 50% / 100% 2px no-repeat; }
+  & #mini input[type=range]::-moz-range-track { background: linear-gradient(90deg, var(--mustard) var(--p), rgb(251 246 234 / .25) var(--p)) 0 50% / 100% 2px no-repeat; }
+  & #mini input[type=range]::-webkit-slider-thumb { background: var(--surface); box-shadow: none; }
+  & #mini input[type=range]::-moz-range-thumb { background: var(--surface); box-shadow: none; }
+  @media (max-width: 899px) {
+    & #mini { margin: 0 12px 8px; box-shadow: 0 6px 14px -6px rgb(59 47 37 / .5); }
+    & #mini .bar { padding: 0 8px 0 10px; }
+    & #mini .cover { width: 42px; }
+    & #mini .play.js-play { width: 44px; height: 44px; }
+    & #mini .icon-btn.mob:not(.play) { color: var(--surface); }
+  }
+
+  /* ---------- Reproduciendo: la portada pegada al cuaderno con cinta ---------- */
+  & #now .top .seg { background: none; padding: 0; gap: 2px; }
+  & #now .top .seg button { font-family: var(--font-type); font-weight: 400; background: none; border-radius: 0; padding: 10px 10px 8px; min-height: 44px; }
+  & #now .top .seg button.on { background: none; color: var(--accent); }
+  & #now .top .seg button.on { text-decoration: underline 1.5px; text-underline-offset: 6px; }
+  & #now .stage { padding: 30px 0 22px; container-type: size; }
+  & #now .stage .cover {
+    overflow: visible; border-radius: 0; rotate: -1.4deg; height: auto; max-height: none; max-width: none;
+    width: min(100cqw - 40px, 100cqh - 40px, 400px);
+    box-shadow: 0 0 0 10px var(--surface), 0 0 0 11px var(--line), 0 24px 34px -14px rgb(59 47 37 / .5);
+  }
+  & #now .stage .cover::before {
+    content: ""; position: absolute; top: -22px; left: 50%; width: 32%; height: 26px; translate: -50% 0; rotate: 3deg;
+    background: var(--tape); z-index: 1;
+  }
+  & #now .meta b { font-size: clamp(22px, 6.2vw, 28px); line-height: 1.2; }
+  & #now .meta span { font-size: 15px; }
+  /* géneros y ambientes como etiquetas escritas a máquina */
+  & #now .meta .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; overflow: visible; white-space: normal; }
+  & #now .meta .tags span { display: inline-block; padding: 3px 8px; font-family: var(--font-type); font-size: 12px; color: var(--text); background: var(--surface); border: 1px solid var(--rule); border-radius: 2px; }
+  & #now .meta .tags span.m { color: var(--accent); }
+  & #now .times { font-family: var(--font-type); }
+  & #now .ctl .big { width: 72px; height: 72px; background: var(--text); color: var(--surface); box-shadow: 0 0 0 4px var(--bg), 0 0 0 5px var(--rule); }
+  & #now .ctl .big:hover { background: #4a3c30; }
+  & #now .ctl .js-shuffle.on, & #now .ctl .js-repeat.on { color: var(--accent); }
+  & .lyrics { font-family: var(--font-display); font-style: italic; font-weight: 400; letter-spacing: 0; }
+  & .lyrics.plain { font-family: var(--font-text); font-style: normal; }
+
+  /* ---------- Hojas, paneles y ajustes ---------- */
+  & dialog#sheet { background: var(--surface); border-radius: 4px 4px 0 0; }
+  @media (min-width: 600px) { & dialog#sheet { border-radius: 4px; } }
+  & dialog#sheet::backdrop { background: rgb(59 47 37 / .45); }
+  & .menu button { border-radius: 2px; }
+  & .menu button:hover { background: var(--surface-2); }
+  & .panel { background: var(--surface); border-radius: 2px; box-shadow: 0 0 0 1px var(--line), 0 2px 0 var(--line); }
+  & .note-box { border-radius: 2px; }
+  & .set-group h3 { font-family: var(--font-type); font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--accent); }
+  & .set-list { background: var(--surface); border-radius: 2px; box-shadow: 0 0 0 1px var(--line), 0 2px 0 var(--line); }
+  & .set-list .set-row + .set-row { border-top: 1px dashed var(--dash); }
+  & .set-ic { border-radius: 50%; color: hsl(var(--h) 45% 32%); background: hsl(var(--h) 40% 50% / .14); }
+  & .set-hero { border-radius: 2px; background: var(--surface); border: 1px solid var(--rule); }
+}
