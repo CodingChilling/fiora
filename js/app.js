@@ -306,18 +306,20 @@ const MIXES = {
 };
 const MOOD_HUE = m => (MOODS.indexOf(m) * 47 + 200) % 360;
 const HOOP = '<img class="hoop" src="img/bastidor.svg" alt="" width="236" height="236" decoding="async">';
+// En el móvil no hay barra lateral: el logo (el retal del icono) encabeza el Inicio.
+const BRAND_M = '<div class="brand-m"><img src="icons/icon.svg" alt="" width="30" height="30"><span>Fiora</span></div>';
 function viewHome() {
   const h = new Date().getHours();
   const hello = h < 6 ? 'Buenas noches' : h < 13 ? 'Buenos días' : h < 21 ? 'Buenas tardes' : 'Buenas noches';
   if (!S.tracks.size) {
-    return show(`<div class="head"><h1>${hello}</h1></div>${empty('disc', 'Tu biblioteca está vacía',
+    return show(`<div class="head">${BRAND_M}<h1>${hello}</h1></div>${empty('disc', 'Tu biblioteca está vacía',
       'Añade archivos de música de este dispositivo, conecta tu nube o explora música libre y radios.',
       `${ADD_BTN}<a class="btn" href="#/explorar">${icon('compass')}Explorar música libre</a><a class="btn" href="#/ajustes/${account.user() ? 'ayuda' : 'cuenta'}">${icon('user')}${account.user() ? 'Conectar nube' : 'Iniciar sesión'}</a>`)}`);
   }
   const recent = allTracks().filter(t => S.stats[t.id]?.last).sort((a, b) => S.stats[b.id].last - S.stats[a.id].last).slice(0, 6);
   const newest = albums().sort((a, b) => b.addedAt - a.addedAt).slice(0, 12);
   const topMoods = recs.tagCounts().moods.filter(([, n]) => n >= 3).slice(0, 6);
-  show(`<div class="head"><h1>${hello}</h1></div>
+  show(`<div class="head">${BRAND_M}<h1>${hello}</h1></div>
     ${(() => {
       // La Mezcla diaria va delante, en su bastidor bordado; el resto de mezclas, en una fila de retales.
       const mixes = Object.entries(MIXES).filter(([, m]) => !m.hideEmpty || m.get().length);

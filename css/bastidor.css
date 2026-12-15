@@ -94,7 +94,14 @@ h2 { font-weight: 600; letter-spacing: -0.005em; font-size: 21px; }
     background: repeating-linear-gradient(90deg, var(--accent) 0 4px, transparent 4px 6.5px);
   }
 }
+/* Logo del Inicio en el móvil: el retal del icono y el nombre, encima del saludo. */
+.brand-m {
+  flex-basis: 100%; display: flex; align-items: center; gap: 9px; margin-bottom: 2px;
+  font: 650 20px/1 var(--font-display); font-variation-settings: "SOFT" 100; letter-spacing: -0.01em; color: var(--text);
+}
+.brand-m img { width: 30px; height: 30px; flex: none; }
 @media (min-width: 900px) {
+  .brand-m { display: none; }
   #nav .brand { font-family: var(--font-display); font-weight: 650; letter-spacing: -0.01em; }
   #nav-links a.on { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 }
