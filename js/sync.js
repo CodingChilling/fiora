@@ -21,6 +21,7 @@ export function snapshot(withPrefs = false) {
       genrePresets: { v: s.genrePresets || [], at: s.genrePresetsAt || 0 },
       spatial: { v: s.spatial || null, at: s.spatialAt || 0 },      // audio espacial (8D): activado, modo, intensidad y velocidad
       fx: { v: s.fx || null, at: s.fxAt || 0 },                      // fundidos y transiciones entre canciones
+      look: { v: s.look || '', at: s.lookAt || 0 },                  // estilo de la app (Ciruela o Herbario)
     };
   }
   return data;
@@ -100,6 +101,7 @@ export async function merge(remote) {
     // El volumen es de cada dispositivo: no se copia de la cuenta (una copia antigua aún puede traerlo).
     if (p.spatial && p.spatial.v && p.spatial.at > (s.spatialAt || 0)) { s.spatial = p.spatial.v; s.spatialAt = p.spatial.at; emit('spatial-changed'); }
     if (p.fx && p.fx.v && p.fx.at > (s.fxAt || 0)) { s.fx = p.fx.v; s.fxAt = p.fx.at; emit('fx-changed'); }
+    if (p.look && p.look.v && p.look.at > (s.lookAt || 0)) { s.look = p.look.v; s.lookAt = p.look.at; emit('look-changed'); }
     await saveKV('settings', false);
   }
   if (changed) {

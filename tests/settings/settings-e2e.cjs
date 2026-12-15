@@ -35,7 +35,7 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
   const M = await device({ width: 390, height: 844 });
   await M.goto(APP + '#/ajustes'); await M.waitForSelector('.set-list');
   const rows = await M.$$eval('.set-index .set-row', l => l.map(a => ({ t: a.querySelector('b').textContent, s: a.querySelector('small')?.textContent || '', href: a.getAttribute('href') })));
-  check(['Cuenta', 'Nube', 'Audio y reproducción', 'Este dispositivo', 'Criatura sonora', 'Modo desarrollador', 'Ayuda'].every(t => rows.some(r => r.t === t)), `1. La portada lista las secciones: ${rows.map(r => r.t).join(' · ')}`);
+  check(['Cuenta', 'Nube', 'Estilo de la app', 'Audio y reproducción', 'Este dispositivo', 'Criatura sonora', 'Modo desarrollador', 'Ayuda'].every(t => rows.some(r => r.t === t)), `1. La portada lista las secciones: ${rows.map(r => r.t).join(' · ')}`);
   check(rows.every(r => r.s.length > 0), '   Cada sección resume su estado en una línea');
   check(rows.find(r => r.t === 'Nube').s === 'Sin conectar' && /Sin sesión/.test(rows.find(r => r.t === 'Cuenta').s), '   Resúmenes reales: «Sin conectar», «Sin sesión»');
   check(!(await M.$('.set-index form')) && !(await M.$('.set-index input')), '   La portada no tiene formularios: solo la lista');
@@ -43,11 +43,26 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
   check(!(await wide(M)), '   Sin desbordamiento horizontal a 390 px');
   if (SHOTS) await M.screenshot({ path: path.join(SHOTS, 'ajustes-movil.png') });
   const heights = {};
-  for (const s of ['cuenta', 'nube', 'audio', 'dispositivo', 'criatura', 'desarrollador', 'ayuda']) {
+  for (const s of ['cuenta', 'nube', 'estilo', 'audio', 'dispositivo', 'criatura', 'desarrollador', 'ayuda']) {
     await M.goto(APP + '#/ajustes/' + s); await M.waitForSelector(`.set-body[data-set="${s}"]`);
     heights[s] = await M.evaluate(() => document.querySelector('#view').scrollHeight);
     if (await wide(M)) check(false, `   «${s}» se desborda a 390 px`);
   }
+  // Estilo de la app: se cambia al momento, se recuerda al recargar y se guarda en los ajustes (y la cuenta).
+  await M.goto(APP + '#/ajustes/estilo'); await M.waitForSelector('[data-look-pick]');
+  const lookOf = () => M.evaluate(async () => ({ look: document.documentElement.dataset.look || 'ciruela', set: (await import('./js/store.js')).S.settings.look || '', h1: getComputedStyle(document.querySelector('h1')).fontFamily }));
+  check((await lookOf()).look === 'ciruela' && await M.$eval('input[value="ciruela"]', i => i.checked), '   Estilo de la app: por defecto, Ciruela');
+  await M.click('input[value="herbario"]'); await M.waitForTimeout(500);
+  let lk = await lookOf();
+  check(lk.look === 'herbario' && lk.set === 'herbario' && /Baskerville/.test(lk.h1), '   Al elegir Herbario cambia al momento (letra Libre Baskerville) y se guarda en los ajustes');
+  await M.reload(); await M.waitForSelector('[data-look-pick]');
+  check((await lookOf()).look === 'herbario' && await M.$eval('input[value="herbario"]', i => i.checked), '   Tras recargar sigue en Herbario');
+  await M.goto(APP + '#/inicio'); await M.waitForSelector('.home-head .tomo');
+  check(true, '   El Inicio del Herbario lleva su cabecera («Colección personal · Tomo …»)');
+  check((await M.evaluate(async () => (await import('./js/sync.js')).snapshot(true).prefs.look.v)) === 'herbario', '   El estilo viaja con la cuenta');
+  await M.goto(APP + '#/ajustes/estilo'); await M.waitForSelector('[data-look-pick]');
+  await M.click('input[value="ciruela"]'); await M.waitForTimeout(500);
+  check((await lookOf()).look === 'ciruela', '   Se vuelve a Ciruela');
   check(true, `3. Cada sección abre su propia página (alturas: ${Object.entries(heights).map(([k, v]) => `${k} ${v}`).join(', ')})`);
   await M.goto(APP + '#/ajustes/audio'); await M.waitForSelector('#ajustes-audio');
   check(!(await M.$('[data-form="login"]')) && !(await M.$('[data-form="par"]')) && (await M.$$('#ajustes-audio .panel')).length === 3, '   Audio solo tiene lo suyo, en tres tarjetas (reproducción, transiciones, 8D)');
@@ -123,7 +138,7 @@ const check = (c, m) => { if (c) { ok++; console.log('ok  ', m); } else { fails+
   const D = await device({ width: 1280, height: 860 });
   await D.goto(APP + '#/ajustes/audio'); await D.waitForSelector('.set-side');
   const side = await D.evaluate(() => ({ vis: getComputedStyle(document.querySelector('.set-side')).display !== 'none', cur: document.querySelector('.set-side [aria-current="page"]')?.dataset.sec, n: document.querySelectorAll('.set-side .set-row').length }));
-  check(side.vis && side.cur === 'audio' && side.n === 7, '11. En escritorio, menú lateral con las 7 secciones y la actual marcada');
+  check(side.vis && side.cur === 'audio' && side.n === 8, '11. En escritorio, menú lateral con las 8 secciones y la actual marcada');
   await D.click('.set-side [data-sec="ayuda"]'); await D.waitForSelector('.tuto');
   check((await D.evaluate(() => location.hash)) === '#/ajustes/ayuda' && await D.$eval('.set-side [aria-current="page"]', a => a.dataset.sec) === 'ayuda', '    El menú lateral cambia de sección');
   check(!(await wide(D)), '    Sin desbordamiento horizontal en escritorio');
