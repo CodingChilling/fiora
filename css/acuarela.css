@@ -1,0 +1,227 @@
+/* ==========================================================================
+   Estilo «Acuarela»
+   Manchas de color pastel sobre fondo crema y notas escritas a mano: las
+   mezclas son manchas de formas irregulares, el reproductor una tarjeta
+   blanca y la pestaña activa lleva su manchita detrás. Se elige en Ajustes →
+   Estilo de la app (html[data-look="acuarela"]); va después de styles.css y
+   solo viste lo que ya existe. Siempre es claro.
+   Letras: Nunito (texto y títulos) y Caveat (notas a mano), servidas desde
+   /fonts (OFL).
+   ========================================================================== */
+
+@font-face {
+  font-family: "Nunito";
+  src: url(../fonts/nunito.woff2) format("woff2-variations"), url(../fonts/nunito.woff2) format("woff2");
+  font-weight: 200 1000; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "Caveat";
+  src: url(../fonts/caveat.woff2) format("woff2-variations"), url(../fonts/caveat.woff2) format("woff2");
+  font-weight: 400 700; font-style: normal; font-display: swap;
+}
+
+:where(:root[data-look="acuarela"]) {
+  &:root {
+    color-scheme: light;
+    --bg: #fff8f2;
+    --surface: #ffffff;
+    --surface-2: #f6eef8;
+    --line: #ece2ef;
+    --text: #3b3346;
+    --muted: #6f6680;
+    --accent: #7b4f9e;          /* violeta de las notas a mano y los botones */
+    --accent-2: #f4a9b8;
+    --accent-ink: #ffffff;
+    --danger: #c2546a;
+    --chart: #7b4f9e;
+    --ink: #3b3346;
+    --rose: #f4a9b8;
+    --peach: #fad6c4;
+    --lav: #e2d6f3;
+    --butter: #fbebb8;
+    --sky: #d3e6f5;
+    --mint: #cde8da;
+    --soft-shadow: 0 8px 24px rgb(123 79 158 / .14);
+    --radius: 22px;
+    --font-display: "Nunito", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-hand: "Caveat", "Comic Sans MS", cursive;
+    /* manchas: bordes irregulares que se van turnando */
+    --b1: 60% 40% 55% 45% / 45% 50% 50% 55%;
+    --b2: 45% 55% 40% 60% / 55% 45% 55% 45%;
+    --b3: 50% 50% 45% 55% / 40% 60% 40% 60%;
+    --b4: 55% 45% 60% 40% / 50% 55% 45% 50%;
+  }
+
+  & body, & #now { background: var(--bg); }
+  & body { font-family: var(--font-display); }
+  & h1, & h2, & h3, & .hero h1, & #now .meta b, & .sheet-head b, & .dlg h3 { font-family: var(--font-display); font-weight: 900; letter-spacing: -0.02em; }
+  & h2 { font-size: 19px; }
+  & .mix b, & .card b, & .row-text b, & .btn { font-weight: 800; }
+  & ::selection { background: var(--lav); }
+
+  /* ---------- Navegación: la pestaña activa con una manchita detrás ---------- */
+  & #nav { background: var(--bg); border-color: transparent; }
+  & #nav-links a { font-weight: 800; color: var(--muted); }
+  & #nav-links a.on { color: var(--accent); font-weight: 900; }
+  @media (max-width: 899px) {
+    & #nav-links a { font-size: 11px; gap: 2px; }
+    & #nav-links a .ic { padding: 4px 14px; box-sizing: content-box; }
+    & #nav-links a.on .ic { background: var(--lav); border-radius: 50% 50% 45% 55%; }
+  }
+  @media (min-width: 900px) {
+    & #nav { background: #fff1e8; }
+    & #nav .brand { font-weight: 900; }
+    & #nav-links a { border-radius: 18px; }
+    & #nav-links a:hover { background: rgb(226 214 243 / .5); }
+    & #nav-links a.on { background: var(--lav); border-radius: var(--b2); }
+  }
+  & .brand-m { display: none; }
+
+  /* ---------- Cabecera del Inicio: nota a mano y dos manchas de fondo ---------- */
+  & .home-head { position: relative; isolation: isolate; display: block; margin-bottom: 16px; }
+  & .home-head::before, & .home-head::after { content: ""; position: absolute; z-index: -1; pointer-events: none; opacity: .8; }
+  & .home-head::before { right: -76px; top: -70px; width: 220px; height: 190px; border-radius: 58% 42% 63% 37% / 45% 55% 45% 55%; background: var(--peach); }
+  & .home-head::after { right: 24px; top: 20px; width: 110px; height: 100px; border-radius: 40% 60% 45% 55% / 60% 40% 60% 40%; background: var(--lav); }
+  & .home-head h1 { margin: 0; font-size: clamp(30px, 8.6vw, 40px); line-height: 1.05; }
+  & .hola { display: inline-block; font-family: var(--font-hand); font-size: 22px; font-weight: 700; color: var(--accent); rotate: -3deg; transform-origin: left; }
+  & .hoy { margin: 4px 0 0; color: var(--muted); }
+
+  /* ---------- Botones ---------- */
+  & .btn { background: var(--surface); box-shadow: var(--soft-shadow); }
+  & .btn:hover { background: var(--surface-2); }
+  & .btn.ghost { box-shadow: none; border-color: var(--line); background: none; }
+  & .btn.primary { background: var(--ink); color: #fff8f2; }
+  & .btn.primary:hover { background: #4d4359; }
+  & .play-fab, & .card-play { background: var(--accent); color: #fff; box-shadow: 0 10px 22px -10px var(--accent); }
+  & .icon-btn:hover { background: var(--surface-2); }
+  & .icon-btn.on { color: var(--accent); }
+  & .fav.on .ic { fill: #c2546a; stroke: #c2546a; }
+  & .tabs a, & .chip { background: var(--surface); border-color: var(--line); font-weight: 800; }
+  & .tabs a.on, & .chip.on, & .seg .chip.on { background: var(--ink); color: #fff8f2; border-color: var(--ink); }
+  & .seg .chip { background: var(--surface); }
+  & .field { border-radius: 18px; background: var(--surface); }
+  & .lbl .field { background: var(--surface); }
+  & .toast { background: var(--ink); color: #fff8f2; border-radius: 999px; font-family: var(--font-display); }
+
+  /* ---------- Portadas ---------- */
+  & .cover { border-radius: 18px; }
+  & .cover:not(.has) { background: hsl(var(--hue) 70% 88%); color: hsl(var(--hue) 35% 38%); }
+  & .cover:not(.has) i { opacity: 1; font-weight: 900; }
+  & .row-main .cover { border-radius: var(--b2); }
+  & .row:nth-child(even) .row-main .cover { border-radius: var(--b1); }
+  & .card { background: var(--surface); border-radius: 26px; box-shadow: var(--soft-shadow); }
+  & .card:hover { background: #fffdfb; }
+  & .card .cover { border-radius: 20px; box-shadow: none; }
+  & .card .cover.round { border-radius: 50%; }
+  & .hero .cover { border-radius: 30px; box-shadow: var(--soft-shadow); }
+  & .hero .kind { font-family: var(--font-hand); font-size: 20px; font-weight: 700; text-transform: none; letter-spacing: 0; color: var(--accent); }
+  & .hero .flor { width: min(140px, 36vw); height: auto; flex: none; padding: 14px; background: var(--mint); border-radius: var(--b1); box-sizing: content-box; }
+  & .kind { font-family: var(--font-hand); font-size: 18px; font-weight: 700; text-transform: none; letter-spacing: 0; color: var(--accent); }
+
+  /* ---------- Listas ---------- */
+  & .row, & .row-main { border-radius: 20px; }
+  & .row:hover, & .row-main:hover { background: rgb(226 214 243 / .45); }
+  & .row .dur { font-size: 12px; }
+  & .group-head { font-family: var(--font-hand); font-size: 20px; font-weight: 700; letter-spacing: 0; }
+  & .wrap > h2:has(+ .home-recent)::after { content: "otra vez?"; margin-left: 10px; font-family: var(--font-hand); font-size: 18px; font-weight: 700; letter-spacing: 0; color: var(--accent); }
+
+  /* ---------- Mezcla diaria: una mancha verde con una flor ---------- */
+  & .mix.feature {
+    position: relative; display: block; margin-top: 2px; padding: 22px 22px 20px; min-height: 0;
+    background: var(--mint); color: #2e3d35; border-radius: 44% 56% 38% 62% / 30% 34% 66% 70%;
+  }
+  & .mix.feature:hover { background: #c3e2d2; }
+  & .mix.feature .flor { position: absolute; right: 18px; top: 10px; width: 92px; height: 92px; }
+  & .feat-text { position: relative; display: flex; flex-direction: column; align-items: flex-start; }
+  & .mix.feature .kind { font-size: 20px; color: #3f7a5a; }
+  & .mix.feature b { font-size: 26px; font-weight: 900; line-height: 1.1; letter-spacing: -0.02em; }
+  & .mix.feature small { max-width: 190px; font-size: 13px; color: #45574c; }
+  & .feat-play { margin-top: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 9px 18px; border-radius: 999px; background: var(--ink); color: #fff8f2; font-weight: 800; font-size: 13px; }
+  & .feat-play .ic { width: 16px; height: 16px; }
+  @media (min-width: 900px) { & .mix.feature { max-width: 560px; } }
+
+  /* ---------- El resto de mezclas: manchas de colores ---------- */
+  & .fichas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 16px 0 4px; }
+  @media (min-width: 900px) { & .fichas { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); } }
+  & .ficha { --c: var(--peach); --ic: #c2546a; display: block; padding: 14px 16px; min-height: 92px; background: var(--c); color: var(--text); border-radius: var(--b1); }
+  & .ficha:nth-child(4n+2) { border-radius: var(--b2); }
+  & .ficha:nth-child(4n+3) { border-radius: var(--b3); }
+  & .ficha:nth-child(4n) { border-radius: var(--b4); }
+  & .ficha:hover { filter: brightness(.98) saturate(1.1); }
+  & .ficha .no { display: none; }
+  & .ficha .fi { display: block; color: var(--ic); }
+  & .ficha .fi .ic { width: 22px; height: 22px; stroke-width: 2.1; }
+  & .ficha[data-mix="favoritos"] .fi .ic { fill: currentColor; }
+  & .ficha b { display: block; font-weight: 800; line-height: 1.25; margin-top: 2px; }
+  & .ficha small { display: block; font-size: 13px; opacity: .8; }
+  & .ficha[data-mix="redescubre"] { --c: var(--lav); --ic: #7b4f9e; }
+  & .ficha[data-mix="top"] { --c: var(--butter); --ic: #a37a12; }
+  & .ficha[data-mix="recientes"] { --c: var(--sky); --ic: #3e6e96; }
+  & .ficha[data-mix="momento"] { --c: var(--mint); --ic: #3f7a5a; }
+
+  /* ---------- «Por ambiente»: manchitas ---------- */
+  & .weaves { display: flex; gap: 8px; margin: 0 -16px 0 0; padding: 0 16px 2px 0; overflow-x: auto; scrollbar-width: none; }
+  & .weaves::-webkit-scrollbar { display: none; }
+  @media (min-width: 900px) { & .weaves { flex-wrap: wrap; margin-right: 0; padding-right: 0; } }
+  & .weave { --c: var(--lav); flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 18px; background: var(--c); border-radius: var(--b3); font-size: 14px; }
+  & .weave:nth-child(4n+2) { --c: var(--peach); border-radius: var(--b1); }
+  & .weave:nth-child(4n+3) { --c: var(--mint); border-radius: var(--b4); }
+  & .weave:nth-child(4n) { --c: var(--butter); border-radius: var(--b2); }
+  & .weave b { font-weight: 800; text-transform: capitalize; }
+  & .weave span { font-weight: 800; color: var(--accent); }
+
+  /* ---------- Barras de posición y volumen ---------- */
+  & input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 6px; background: linear-gradient(90deg, var(--rose), var(--accent)) 0 0 / var(--p) 100% no-repeat, #efe6f5; }
+  & input[type=range]::-moz-range-track { height: 6px; border-radius: 6px; background: linear-gradient(90deg, var(--rose), var(--accent)) 0 0 / var(--p) 100% no-repeat, #efe6f5; }
+  & input[type=range]::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -5px; background: #fff; box-shadow: inset 0 0 0 3px var(--accent), 0 2px 6px rgb(123 79 158 / .3); }
+  & input[type=range]::-moz-range-thumb { width: 16px; height: 16px; background: #fff; box-shadow: inset 0 0 0 3px var(--accent), 0 2px 6px rgb(123 79 158 / .3); }
+
+  /* ---------- Mini reproductor: tarjeta blanca con el progreso en rosa ---------- */
+  & #mini { background: var(--surface); border-top: 0; box-shadow: 0 -6px 20px rgb(123 79 158 / .08); }
+  & #mini .line { top: auto; bottom: 0; height: 4px; }
+  & #mini .line i { background: var(--rose); border-radius: 0 4px 4px 0; }
+  & #mini .cover { border-radius: 50%; }
+  & #mini .play.js-play { background: var(--accent); color: #fff !important; }
+  & #mini .icon-btn.on { color: var(--accent); }
+  @media (max-width: 899px) {
+    & #mini { margin: 0 12px 8px; border-radius: 24px; overflow: hidden; box-shadow: var(--soft-shadow); }
+    & #mini .bar { padding: 0 10px 0 8px; }
+    & #mini .cover { width: 44px; }
+    & #mini .play.js-play { width: 44px; height: 44px; }
+    & #mini .icon-btn.mob:not(.play) { color: var(--text); }
+  }
+  @media (min-width: 900px) { & #mini .line { display: none; } }
+
+  /* ---------- Reproduciendo: la portada sobre una mancha ---------- */
+  & #now .top .seg { background: var(--surface); box-shadow: var(--soft-shadow); }
+  & #now .top .seg button { font-weight: 800; }
+  & #now .top .seg button.on { background: var(--lav); color: var(--accent); }
+  & #now .stage { padding: 30px 0 22px; container-type: size; }
+  & #now .stage .cover {
+    overflow: visible; height: auto; max-height: none; max-width: none; width: min(100cqw - 48px, 100cqh - 48px, 400px);
+    border-radius: 34px; box-shadow: 0 18px 40px -16px rgb(123 79 158 / .45);
+  }
+  & #now .stage .cover::before { content: ""; position: absolute; inset: -16px -20px -12px -12px; z-index: -1; background: var(--lav); border-radius: 58% 42% 63% 37% / 45% 55% 45% 55%; rotate: -6deg; opacity: .8; }
+  & #now .stage .cover::after { content: ""; position: absolute; right: -26px; bottom: -22px; width: 38%; aspect-ratio: 1; z-index: -1; background: var(--peach); border-radius: var(--b2); opacity: .85; }
+  & #now .meta b { font-size: clamp(24px, 6.6vw, 30px); line-height: 1.1; }
+  & #now .meta .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; overflow: visible; white-space: normal; }
+  & #now .meta .tags span { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 800; color: var(--text); background: var(--lav); }
+  & #now .meta .tags span:nth-child(3n+2) { background: var(--peach); }
+  & #now .meta .tags span:nth-child(3n) { background: var(--mint); }
+  & #now .ctl .big { background: var(--accent); color: #fff; box-shadow: 0 12px 26px -10px var(--accent); }
+  & #now .ctl .big:hover { background: #8b5fae; }
+  & #now .ctl .js-shuffle.on, & #now .ctl .js-repeat.on { color: var(--accent); }
+
+  /* ---------- Hojas, paneles y ajustes ---------- */
+  & dialog#sheet { background: var(--surface); border-radius: 28px 28px 0 0; }
+  @media (min-width: 600px) { & dialog#sheet { border-radius: 28px; } }
+  & dialog#sheet::backdrop { background: rgb(59 51 70 / .4); }
+  & .menu button { border-radius: 16px; }
+  & .panel { background: var(--surface); border-radius: 26px; box-shadow: var(--soft-shadow); }
+  & .note-box { border-radius: 18px; }
+  & .set-group h3 { font-family: var(--font-hand); font-size: 20px; font-weight: 700; text-transform: none; letter-spacing: 0; color: var(--accent); }
+  & .set-list { background: var(--surface); border-radius: 26px; box-shadow: var(--soft-shadow); }
+  & .set-ic { border-radius: var(--b1); color: hsl(var(--h) 45% 38%); background: hsl(var(--h) 70% 88%); }
+  & .set-hero { border-radius: 26px; background: var(--peach); border: 0; }
+  & .stamp { color: hsl(var(--hue) 60% 38%); }
+}
