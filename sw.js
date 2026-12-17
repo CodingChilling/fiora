@@ -1,5 +1,5 @@
 // Service worker: guarda la app para abrirla sin conexión. La música vive en IndexedDB, no aquí.
-const CACHE = 'fiora-v87';
+const CACHE = 'fiora-v88';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/styles.css', 'css/bastidor.css', 'fonts/figtree.woff2', 'fonts/fraunces-soft.woff2', 'img/bastidor.svg',
   'css/herbario.css', 'css/acuarela.css', 'css/invernadero.css', 'js/look.js',

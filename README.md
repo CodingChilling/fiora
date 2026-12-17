@@ -445,7 +445,7 @@ Y abre `http://localhost:8000`.
 | `css/herbario.css`, `js/look.js`, `img/herbario-flor.svg` | Estilo «Herbario»: papel crema, letras Libre Baskerville, Special Elite y Karla (en `fonts/`, licencias OFL y Apache 2.0) y la flor prensada de la Mezcla diaria. `js/look.js` aplica el estilo elegido antes de pintar; `css/bastidor.css` solo se aplica con el estilo Ciruela |
 | `css/acuarela.css`, `img/acuarela-flor.svg` | Estilo «Acuarela»: manchas pastel y letras Nunito y Caveat (en `fonts/`, licencia OFL) |
 | `css/invernadero.css`, `img/invernadero-flor.svg`, `img/invernadero-helecho.svg` | Estilo «Invernadero»: verde de noche, luz ámbar y letras DM Serif Display y DM Sans (en `fonts/`, licencia OFL) |
-| `icons/` | Icono de la app (retal cosido con un ecualizador bordado) en los tamaños del favicon, Apple, Android y su versión adaptable; `icon.svg` es la fuente |
+| `icons/` | Icono de la app (retal cosido con un ecualizador bordado) en los tamaños del favicon, Apple, Android y su versión adaptable; `icon.svg` es la fuente y también el favicon. Las direcciones llevan `?v=retal` para que navegadores y apps instaladas dejen el icono anterior que tenían guardado (si se vuelve a cambiar el icono, hay que cambiar esa marca) |
 | `js/app.js` | Pantallas, menús y navegación |
 | `js/player.js` | Reproductor, cola y controles del sistema; elige entre la ruta normal y la espacial |
 | `js/spatial.js` | Audio espacial (8D): grafo de Web Audio, modos, comprobación de compatibilidad |
